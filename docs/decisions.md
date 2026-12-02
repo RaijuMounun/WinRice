@@ -16,6 +16,14 @@ Project decisions, newest first. Read this first in every new conversation and a
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-02: YASB config reference done (input to the pack format spec)
+Report: `docs/research/2026-12-02-yasb-config-reference.md` (v2.0.9 source read in full).
+- **Two YASB generations.** Stable v2.0.9 (2026-11-27, winget/Scoop/MSI, now LTS) vs the 3.0.0 dev rewrite on `main` (QML layouts/themes, no `widgets:` block, does not read 2.x configs, no stable release yet). **Open decision:** which generation v1 targets, and how the pack format stays ready for 3.x.
+- **Command-capable keys (2.x)** are many, not just CustomWidget: `callbacks.*` `exec` (Popen shell=True), `keybindings[].action`, `exec_options.run_cmd`, `wallpapers.run_after`, `applications.app_list[].launch`, `home.menu_list[].command|uri|path`, control center actions, `vscode.cli_command`, `codex_usage.codex_path`, `komorebi.control.config_path`, root `komorebi.*_command` / `glazewm.*_command`, `$env:` expansion and `.env`. The schema types callbacks as plain strings, so the validator must parse them itself.
+- **No asset mechanism in YASB;** official themes ship only `config.yaml` + `styles.css`, with no backup and no exec checks. Gallery: 72 themes, 23 use CustomWidget, `exec` callbacks are common, so an appearance-only v1 rejects many existing themes as-is (stripping commands is the practical path).
+- **Residue YASB creates:** `HKCU\...\Run\YASB`, Task Scheduler task "YASB Reborn", `%LOCALAPPDATA%\YASB`, user fonts installed by its wizard, and the Windows wallpaper itself.
+- Not verified: Qt CSS `url()` remote fetching, animation CPU cost, some widgets classified from schema only.
+
 ## 2026-12-02: Vision v0.1 approved; publish-from-app and wallpaper rotation
 - **`docs/vision.md` v0.1 approved** by the user.
 - **Later feature: publish from the app.** With GitHub sign-in (OAuth device flow, token in Windows Credential Manager), WinRice creates the repo, commits the exported pack and adds the `winrice-theme` topic. Added to the vision's "Later" list.
