@@ -16,6 +16,10 @@ Project decisions, newest first. Read this first in every new conversation and a
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-02: Consent wording explains consequences; single components installable
+- **The safe option states its cost.** The consent screen tells a beginner what "install without commands" means: it is the safe way, but features that depend on those commands won't work (ideally naming which widgets are affected).
+- **Partial install.** A user can install a single component of a pack (for example only its YASB theme) into their current setup, without the rest of the pack, and without breaking anything else they have. Approved by the user; the user had no objection to the two additions in the entry below (info note on auto version switch, ownership exception).
+
 ## 2026-12-02: Approved: command consent, scripts with consent, automatic tool versions, localization
 Approves the proposals in the entry below, with these changes from the user:
 - **Command consent screen, with progressive disclosure.** A beginner sees one plain sentence and the safe default ("This theme runs 3 commands. Safe option: install without them."); "Show details" expands the per-command list and raw commands for experienced users.
