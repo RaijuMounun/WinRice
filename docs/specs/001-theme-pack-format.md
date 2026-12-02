@@ -1,6 +1,6 @@
 # Spec 001: Theme pack format (v1, YASB 2.x)
 
-Status: draft, 2026-12-02. Waiting for the user's approval.
+Status: approved by the user, 2026-12-02 (open questions resolved in section 10).
 Inputs: `docs/vision.md`, `docs/decisions.md`, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N").
 
 ## 1. Goals
@@ -13,7 +13,7 @@ Non-goals for v1: tools other than YASB, a central catalog, signing.
 
 ## 2. Terms
 
-- **Pack:** one repo (or a subfolder of one), identified by its GitHub URL and pinned to a commit.
+- **Pack:** one repo, or a subfolder of one, pinned to a commit. Its identity is its location (section 4.1), so any git host works, not only GitHub.
 - **Component:** one installable unit inside a pack. Each component fills one **slot** on the user's system.
 - **Slot:** a place where only one thing can be active at a time. v1 slots: `yasb` (bar config + styles) and `wallpaper`. Installing a component into a slot replaces what is in that slot and leaves every other slot untouched. This is what makes partial install safe.
 
@@ -39,13 +39,24 @@ Paths inside a component are relative to the component folder. `..` traversal, a
 
 ## 4. Manifest (`winrice.json`)
 
-JSON with a published JSON Schema (`"$schema"` gives editors autocompletion and validation). Decision to confirm: JSON over TOML/YAML, because authors get schema-driven editing and the Rust side validates with one standard.
+JSON with a published JSON Schema (`"$schema"` gives editors autocompletion and validation). Chosen over TOML/YAML (user, 2026-12-02): more widely known, schema-driven editing for authors, one standard for the Rust validator.
+
+### 4.1 Pack identity
+
+A pack is identified by where it lives, like Go module paths: `<host>/<owner>/<repo>[/<subpath>]`, for example `github.com/RaijuMounun/winrice-default` or `codeberg.org/someone/themes/nord`.
+- The short form `owner/repo[/subpath]` means `github.com`, so people can share `RaijuMounun/winrice-default` on Reddit; WinRice also accepts a full URL and normalizes it.
+- Other git hosts work through the full form, so WinRice does not depend on GitHub.
+- The manifest has no `id` field; two packs can't collide because their locations differ. Component ids stay unique within a pack.
+- Later: a `winrice://install/<identity>` link for one-click installs from a web page.
+
+### 4.2 One pack per repo or several
+
+Both are allowed (user, 2026-12-02). A repo with `winrice.json` at its root is one pack. A repo with no root manifest but several subfolders that each have a `winrice.json` is a collection; each subfolder is a pack addressed by its subpath. A pack may hold a single component, so a lone YASB theme doesn't need anything more than one folder.
 
 ```json
 {
   "$schema": "https://winrice.dev/schema/pack-v1.json",
   "schema_version": 1,
-  "id": "catppuccin-mocha",
   "version": "1.2.0",
   "name": { "en": "Catppuccin Mocha", "tr": "Catppuccin Mocha" },
   "description": { "en": "Soft pastel dark theme", "tr": "Yumuşak pastel koyu tema" },
@@ -72,7 +83,7 @@ JSON with a published JSON Schema (`"$schema"` gives editors autocompletion and 
 ```
 
 Rules:
-- `id`: lowercase letters, digits and `-`; unique per author. Component ids unique within the pack.
+- Component `id`: lowercase letters, digits and `-`; unique within the pack.
 - `name` / `description`: a map of language codes; `en` is required, others optional (localization decision).
 - `tool.version`: a semver range. WinRice picks the YASB version that satisfies it and switches automatically inside the apply transaction (decisions: automatic tool versions, with the ownership exception).
 - `fonts`: names from a WinRice allowlist of known fonts with an official download source (for example Nerd Fonts releases). WinRice installs them per user as part of the transaction and removes them on rollback if it installed them. Packs do not ship font files in v1 (licensing and trust).
@@ -120,12 +131,12 @@ Shown only when L4 found commands. Progressive disclosure (decisions: consent wo
 - `schema_version` is an integer. WinRice refuses packs with a higher version than it knows and says "update WinRice".
 - A YASB 3.x component uses the same manifest with `"tool": {"name": "yasb", "version": ">=3.0.0"}` and its own files; it is handled by a separate adapter. v1 reports "not supported yet".
 
-## 10. Open questions
+## 10. Resolved questions (user, 2026-12-02)
 
-1. JSON for the manifest (proposed) or TOML?
-2. Pack id uniqueness: `author/id` from the GitHub owner, or the repo URL itself as the identity?
-3. Importing themes from the official YASB gallery (two files, no manifest): support in v1 with a generated manifest, or later?
-4. Monorepos with several packs: allow `winrice.json` in subfolders in v1?
+1. Manifest format: JSON.
+2. Pack identity: the location (section 4.1), the user's idea; host included so other git hosts work.
+3. Official YASB gallery import: in v1, as a later milestone after the core apply/rollback works. WinRice fetches the gallery theme's two files, generates a manifest (one `yasb` component), and runs the full validator. It doubles as a large real-world test set.
+4. One or several packs per repo: both allowed (section 4.2).
 
 ## 11. Acceptance (what tests will check)
 

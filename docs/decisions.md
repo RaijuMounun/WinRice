@@ -11,10 +11,13 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## Open
 
-1. Theme pack format spec, YASB first (the ecosystem contract; hardest to change later). Needs a precise map of which YASB config fields can run commands.
+1. (Done: spec 001 approved.)
 2. ADRs: stay on Tauri or not (WebView2 cost), how tools are installed (winget?), the transaction model (manifest + snapshot per apply, generations like Nix home-manager), performance budget.
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+
+## 2026-12-02: Spec 001 (theme pack format) approved
+`docs/specs/001-theme-pack-format.md`. Answers: manifest is JSON; a pack's identity is its location `<host>/<owner>/<repo>[/<subpath>]` (short form `owner/repo` = github.com; the user's idea, keeps WinRice independent of GitHub; no `id` field in the manifest); repos may hold one pack or a collection of packs in subfolders; official YASB gallery import is in v1 as a milestone after the core apply/rollback, also used as a real-world test set. Next: ADRs (Tauri or not, tool installation, transaction/generation model, performance budget), then UI/UX.
 
 ## 2026-12-02: Consent wording explains consequences; single components installable
 - **The safe option states its cost.** The consent screen tells a beginner what "install without commands" means: it is the safe way, but features that depend on those commands won't work (ideally naming which widgets are affected).
