@@ -1,0 +1,44 @@
+# WinRice decision log
+
+Project decisions, newest first. Read this first in every new conversation and after every context compaction. Add an entry whenever something is decided; don't rewrite old entries, supersede them. Architecture decisions that need a full write-up get an ADR in `docs/adr/` and a one-line entry here.
+
+## Where things stand (updated 2026-12-02)
+
+- **Phase:** pre-production. No new feature code until vision, MVP scope, theme pack format and architecture are written and approved by the user.
+- **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
+- **Competitors:** done, `docs/research/2026-12-02-competitors.md`. Closest direct competitor: OttoRice (.NET 10 GUI, GitHub/JSON packs, WinGet deps, claims transactional rollback; created 2026-08, 0 stars, inactive since 2026-08-25; claims unverified, read its source before positioning). Others are single-tool (YASB Themes Manager, Komorice), mod managers (Windhawk) or CLI dotfile managers (chezmoi). Lessons: Linux shell suites (end-4, HyDE, ML4W) only do best-effort uninstall and break when stacked; Nix home-manager's generations + atomic switch is the clean model to copy (snapshot per apply, rollback as a first-class operation, every change tracked in a manifest).
+- **Open questions for pre-production:** see "Open" below.
+
+## Open
+
+1. Theme pack format spec, YASB first (the ecosystem contract; hardest to change later). Needs a precise map of which YASB config fields can run commands.
+2. ADRs: stay on Tauri or not (WebView2 cost), how tools are installed (winget?), the transaction model (manifest + snapshot per apply, generations like Nix home-manager), performance budget.
+3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
+4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+
+## 2026-12-02: Vision v0.1 approved; publish-from-app and wallpaper rotation
+- **`docs/vision.md` v0.1 approved** by the user.
+- **Later feature: publish from the app.** With GitHub sign-in (OAuth device flow, token in Windows Credential Manager), WinRice creates the repo, commits the exported pack and adds the `winrice-theme` topic. Added to the vision's "Later" list.
+- **Wallpaper rotation uses YASB, not a WinRice process.** YASB's `WallpapersWidget` has `change_automatically` (seen in the user's config); the interval option name gets confirmed in the pack format spec. Rule: prefer features of the tools or of Windows over a WinRice background process.
+
+## 2026-12-02: Pre-production interview answers (user)
+- **Target user:** a Windows user who wants a nicer, more usable desktop but doesn't know how, doesn't know tools like YASB exist, or doesn't want to tinker. They install ready-made themes and switch between them. How they find WinRice (Reddit, YouTube showcases) is marketing, not a design input now.
+- **Tools:** YASB first. komorebi is low priority (the user had problems with it). Other tools later.
+- **Packs are declarative and safe by construction.** A pack holds tool settings and assets only, never installers, scripts or the tool itself; WinRice installs the tools. Security is enforced by the app (a validator), not by human review or the community. YASB configs can themselves run commands (`exec` callbacks, `yasb.custom.CustomWidget` `run_cmd`, as in the user's own weather widget), so a v1 pack is appearance-only: command-running fields are rejected or stripped with a clear message, and only allowlisted widget types/options pass. Later, maybe: "advanced" packs that show every command and need explicit consent.
+- **Discovery:** Obtainium-style: the user pastes a GitHub link; WinRice pins the exact commit it installed. No curated catalog (too much upkeep for one developer). Later, maybe: discovery through a GitHub topic (for example `winrice-theme`), which needs no curation.
+- **Zero residue includes the tools WinRice installed.** Ownership is tracked: a tool the user already had before WinRice is never uninstalled by WinRice.
+- **No tray, no background process.** WinRice is opened, used and closed. A background component is added only if a feature truly needs one, and then as a small separate process.
+- **Future feature: export my setup as a pack.** WinRice scans the user's own YASB setup (config, styles, own widgets, assets), writes the pack folder structure and manifest, and the user only runs `git init` and pushes. Own widgets that run commands are allowed for personal use but get flagged when someone else installs the pack.
+- **Approved:** clean start after the ADRs, reusing `write_atomically` and other worthwhile pieces; `.agents/rules/` deleted (done).
+
+## 2026-12-02: Core value is clean, conflict-free theme switching
+**Decision (user).** Installing a YASB theme is easy; the product's real value is that applying, switching and removing themes and tools never breaks or conflicts, with zero residue. Motivation: on CachyOS, a friend stacked themes and full "shells" that were not written cleanly, and the system broke. Every design choice is judged against this.
+
+## 2026-12-02: Product vision (from the user, to be refined in pre-production)
+A Windows rice manager for users who don't know Linux or programming. It installs ricing tools (YASB, komorebi, whkd, ...), themes them, and removes a theme or a tool with zero residue. Users pick a theme/config for a single tool or a whole theme pack (for example a Catppuccin Mocha pack with a YASB theme, a komorebi config and matching wallpapers). Authors share packs from their own GitHub repos; others install them through the app. If a pack needs a tool the user lacks, the app installs it. whkd gets an easy hotkey-binding UI. Performance matters, both for the app and for the tools it recommends (animations can be costly).
+
+## 2026-12-02: Workflow
+Claude Code built-ins: specs in `docs/specs/`, ADRs in `docs/adr/`, plan mode, tests first, `/code-review`. Per feature: brainstorm, spec (user approves), plan, tests, code, review. Opus plans, Sonnet executes. No Superpowers or Spec Kit (radar in ai-playbook, `research/radar/2026-12-02-dev-workflow-tooling.md`). Heavy reading goes to one subagent that writes a file and returns a short summary, to keep the main context small.
+
+## 2026-12-02: Scratch files removed
+`test_err.rs`, `src-tauri/test_result.{rs,exe,pdb}` (Rust `?` experiments) and a root-level `titlebar.test.tsx` placeholder (`expect(true)`) were deleted.
