@@ -12,9 +12,18 @@ Project decisions, newest first. Read this first in every new conversation and a
 ## Open
 
 1. (Done: spec 001 approved.)
-2. ADRs: stay on Tauri or not (WebView2 cost), how tools are installed (winget?), the transaction model (manifest + snapshot per apply, generations like Nix home-manager), performance budget.
+2. (Done: ADRs 0001–0007 accepted.)
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+
+## 2026-12-03: ADRs 0001–0007 accepted after an independent review
+The user approved the ADRs and asked for very high care. An independent review (Opus) found 3 critical, 8 important and 4 minor issues; all were fixed before acceptance. Index: `docs/adr/README.md`. Changes that correct earlier entries:
+- **Storage (corrects "Storage" of 2026-12-02):** the store also keeps the after-image of every file WinRice writes (the installed config differs from the pack), and pack folders stay while a retained generation uses them, so any generation can be rebuilt offline. The baseline (state before WinRice first touched a slot) is never pruned. Pruning is by reachability.
+- **Guarantee wording:** "never silently half-applied". If recovery can't finish (UAC declined, file locked, MSI busy), WinRice shows a "needs repair" state and blocks new applies until fixed. Inverses are compare-and-swap. The elevated step runs first.
+- **Autostart:** HKCU `Run` only; WinRice never creates YASB's admin-only "YASB Reborn" scheduled task. The config is written before YASB's first start so its wizard doesn't run.
+- **Frontend:** Svelte 5 chosen (ADR 0002); the earlier note that the user dislikes React was a misreading of the user's WebView question. Visual quality is the first criterion for the UI stack (ADR 0001).
+- **New ADR 0007:** backend is the only authority; consent enforced by plan hash; locked-down WebView; strict `winrice://` grammar; WinRice's own residue tracked.
+- **Still to verify on Windows Sandbox before the matching features ship:** winget downgrade, YASB MSI uninstall leftovers, archive-by-SHA per host, Mica/Acrylic look in Tauri.
 
 ## 2026-12-03: ADRs 0001–0006 drafted (Proposed)
 `docs/adr/` (index in its README; facts in `docs/research/2026-12-03-adr-facts.md`): 0001 Tauri 2 shell; 0002 frontend framework, Svelte 5 recommended, **the user's choice is needed**; 0003 typed operations with inverses, write-ahead journal, content-addressed store, append-only generations, MoveFileExW + retry, drift detection; 0004 winget with exact versions, MSI fallback; 0005 host archive downloads per host adapter, no git on the user's PC; 0006 performance targets.

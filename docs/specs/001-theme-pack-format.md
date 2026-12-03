@@ -13,7 +13,7 @@ Non-goals for v1: tools other than YASB, a central catalog, signing.
 
 ## 2. Terms
 
-- **Pack:** one repo, or a subfolder of one, pinned to a commit. Its identity is its location (section 4.1), so any git host works, not only GitHub.
+- **Pack:** one repo, or a subfolder of one, pinned to a commit. Its identity is its location (section 4.1), so WinRice is not tied to GitHub: any git host with an adapter works (ADR 0005; v1: GitHub, GitLab, Codeberg/Forgejo).
 - **Component:** one installable unit inside a pack. Each component fills one **slot** on the user's system.
 - **Slot:** a place where only one thing can be active at a time. v1 slots: `yasb` (bar config + styles) and `wallpaper`. Installing a component into a slot replaces what is in that slot and leaves every other slot untouched. This is what makes partial install safe.
 
