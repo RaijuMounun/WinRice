@@ -6,6 +6,8 @@ Revised 2026-12-04 after the pre-production review (findings C2, C4, I5, I6, I7,
 ## Context
 The core value is that applying, switching and removing themes never breaks anything and leaves zero residue (decisions, 2026-12-02). Changes span files, directories, per-user registry values, fonts, the wallpaper, the running state of YASB and tool installs. WinRice runs unelevated; tool installs need one elevated step (ADR 0004). Windows has no usable multi-resource transaction: Transactional NTFS is still flagged by Microsoft as a deprecation candidate. Approved behaviour: append-only generation history, content-addressed storage, manual edits captured as a generation on the next run.
 
+Known patterns behind this design: the command pattern with recorded inverses (undo), mementos (before-images), and event sourcing for the append-only history (the user's "Prince of Persia rewind": going back is itself a new step).
+
 ## Options
 - **Copy-and-overwrite with backups** (what YASB's own theme manager and the Linux shell installers do): simple, but files created by an apply are never removed and a crash leaves a mix.
 - **Snapshot the whole config directory per apply:** simple rollback for files, but no answer for registry, fonts, wallpaper or tools, and large.

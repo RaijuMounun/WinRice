@@ -35,6 +35,7 @@ A Windows user who wants a nicer, more usable desktop but doesn't know how, does
 ## Later (not in v1)
 
 - More tools: Zebar, GlazeWM, whkd with a hotkey-binding UI; komorebi low priority.
+- Game mode for hotkeys (with whkd support): pause the global hotkeys while a game window is focused, so keys like Alt+S reach the game (the developer's own rice already does this with a foreground-window watcher; whkd's `Ignore` still swallows keys).
 - More git hosts: GitLab, Codeberg.
 - Export my setup as a pack: scan the user's own YASB setup, write the pack folder and manifest; the user only runs `git init` and pushes.
 - Publish from the app: after the user signs in with GitHub (OAuth device flow; the token is kept in Windows Credential Manager), WinRice creates the repo, commits the exported pack, and adds the `winrice-theme` topic.

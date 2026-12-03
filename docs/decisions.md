@@ -18,7 +18,11 @@ Project decisions, newest first. Read this first in every new conversation and a
 3. UI/UX design: spec 002 approved and revised; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
 4. Pre-production gaps found on 2026-12-03: all closed (licence, privacy, ADRs 0008–0010 accepted) including the milestone plan (`docs/milestones.md`, approved 2026-12-04). The privacy statement must name the update check and pack fetches (ADR 0008 §3).
 5. (Done: the review's open product choices and vision v0.2 confirmed, 2026-12-04.)
+7. **Monetization (open, raised by the user 2026-12-04).** WinRice stays open source; the user needs to start earning (not necessarily from WinRice). Options discussed, nothing decided: sponsorships from the first public preview (GitHub Sponsors or similar; which payment services work for a developer in Turkey must be researched first, e.g. PayPal does not operate in Turkey); a paid build in the Microsoft Store with the same open code (the Krita model; also avoids SmartScreen, but Tauri has no MSIX output, ADR 0008); later, paid extras that don't touch safety or core features (for example creator tools or setup sync); a theme marketplace is too heavy for now. Realistic view: WinRice is most valuable as a portfolio project; faster income likely comes from freelance or internship work using the same skills.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-04: Unrecorded ideas recovered
+A scan of the whole conversation (`docs/reviews/2026-12-04-unrecorded-ideas.md`) found five ideas not written down; all are now recorded: monetization (Open 7), game mode for hotkeys (vision, Later), why ADRs matter with AI (ADR README), the pattern names behind ADR 0003 (its Context), and the research rule "record everything" (CLAUDE.md).
 
 ## 2026-12-04: Milestone plan approved; pre-production done
 - `docs/milestones.md` approved: M0 clean start and spikes, M1 engine, M2 validator, M3 YASB end to end, M4 fetching and links, M5 app (prototype first), M6 distribution and first public preview, M7 YASB gallery import, M8 polish and v1.0; plus the v1 definition of done.

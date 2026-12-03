@@ -1,5 +1,7 @@
 # Architecture decision records
 
+Why this matters here: most code is written with AI help, and after a context reset an AI forgets why a choice was made and may "fix" it back. ADRs keep the reason next to the decision.
+
 One file per significant architecture decision (Michael Nygard's format): context, options, decision, consequences, when to revisit, status. Until implementation starts, an accepted ADR may be revised in place with a dated revision note (decided 2026-12-04). After that, an accepted ADR is never rewritten; a changed decision gets a new ADR that supersedes the old one. `docs/decisions.md` links each one.
 
 Facts behind these ADRs: `docs/research/2026-12-03-adr-facts.md`, `docs/research/2026-12-02-yasb-config-reference.md`, `docs/research/2026-12-03-distribution-facts.md`. All of 0001–0007 were reviewed independently before acceptance (2026-12-03). The whole set was reviewed again on 2026-12-04 (`docs/reviews/2026-12-04-preproduction-review.md`); how each finding was handled is in `docs/reviews/2026-12-04-review-resolution.md`.
