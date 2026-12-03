@@ -14,6 +14,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 1. (Done: spec 001 approved.)
 2. (Done: ADRs 0001–0007 accepted.)
 3. UI/UX design: spec 002 approved; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
+5. Pre-production gaps found on 2026-12-03, to close before implementation: (a) project licence (no LICENSE yet); (b) privacy: telemetry, crash reports, logs; (c) ADR 0008 distribution: installer, code signing (SmartScreen), WinRice's own updates, winget; (d) ADR 0009 code structure and testing: core crate separate from Tauri, fixture packs, crash-injection tests, Windows CI, Sandbox end-to-end; (e) milestone plan for v1 (build order, definition of done). Not gaps: per-feature specs (engine, validator) are written per feature; the i18n library and design tokens come with UI work.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
 ## 2026-12-03: Spec 002 (UX flows) approved; positioning and visual direction
