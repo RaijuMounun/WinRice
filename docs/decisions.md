@@ -16,6 +16,10 @@ Project decisions, newest first. Read this first in every new conversation and a
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-03: ADRs 0001–0006 drafted (Proposed)
+`docs/adr/` (index in its README; facts in `docs/research/2026-12-03-adr-facts.md`): 0001 Tauri 2 shell; 0002 frontend framework, Svelte 5 recommended, **the user's choice is needed**; 0003 typed operations with inverses, write-ahead journal, content-addressed store, append-only generations, MoveFileExW + retry, drift detection; 0004 winget with exact versions, MSI fallback; 0005 host archive downloads per host adapter, no git on the user's PC; 0006 performance targets.
+- **Correction to "tool versions switch automatically":** the YASB MSI is per-machine, so every install/upgrade/downgrade needs one UAC prompt. Switching stays automatic (no question from WinRice), but Windows shows the UAC prompt, and the install plan says so up front.
+
 ## 2026-12-03: History, storage and variants approved; palette templating is the long-term palette model
 - **Approved by the user:** append-only generation history, whole-file content-addressed storage, and variants as file overrides (entry below).
 - **Palette templating (planned, after v1 core; the user wants it done the clean, maintainable way).** Goal: one design, many colour palettes, without copying whole `styles.css` files per palette. Model:
