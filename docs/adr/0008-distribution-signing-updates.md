@@ -1,6 +1,6 @@
 # ADR 0008: Distribution, code signing and updates
 
-Status: Proposed (2026-12-03), revised after review (2026-12-04; findings C3, C5, C6, I22, M7, M11; cut-list items 8 and 11 as decided in decisions.md 2026-12-04).
+Status: Accepted (2026-12-04). Proposed 2026-12-03, revised after review (2026-12-04; findings C3, C5, C6, I22, M7, M11; cut-list items 8 and 11 as decided in decisions.md 2026-12-04).
 
 ## Context
 The target users are not technical (vision). A "Windows protected your PC" (SmartScreen) warning on first run makes many of them give up, and Windows 11 Smart App Control blocks unsigned, unknown apps outright, with no per-app exception (only turning the feature off system-wide). WinRice is free and open source (MIT OR Apache-2.0); the developer is an individual in Turkey with a near-zero budget. WinRice runs per user and must remove its own residue on uninstall (ADR 0007 §5). Installer budget: under 15 MB (ADR 0006). Facts and sources: `docs/research/2026-12-03-distribution-facts.md`; uninstall details checked in the Tauri NSIS template (`installer.nsi`, `reinstall.nsh`, `dev` branch, 2026-12-04).
@@ -41,8 +41,11 @@ Key facts:
 6. **Uninstall.** One design for every path (the Windows uninstaller, silent uninstall, a manual reinstall, and "Remove WinRice completely" in Settings).
    - **State location.** WinRice's state folder is `%LOCALAPPDATA%\<bundle identifier>` (for example `io.github.raijumounun.winrice`, fixed before the first release because changing it moves the state). The same folder holds the WebView2 data and is what "Delete app data" removes. The program itself is in `%LOCALAPPDATA%\WinRice`.
    - **The pre-uninstall hook** does nothing when `$UpdateMode = 1`. Otherwise it runs `WinRice.exe --uninstall-cleanup` (windowless, ADR 0001) and passes on whether "Delete app data" is set. If WinRice is open, cleanup says "Close WinRice first" and fails.
-   - **"Delete app data" not set** (the default, and every reinstall unless the user ticks it): the desktop stays as it is and the state folder is kept, so a reinstall finds all restore points. Cleanup only removes the `winrice://` registration, which would point at a deleted program; the next WinRice start registers it again.
-   - **"Delete app data" set:** cleanup restores "Before WinRice" for every slot (the theme transaction first, ADR 0003 §2), then removes the app ledger's items (ADR 0007 §5). If WinRice installed YASB, an interactive uninstall asks in a native dialog whether to remove it too (UAC follows); a silent uninstall keeps YASB installed. Either way YASB's autostart entry added by WinRice is removed, and YASB stays installed if another Windows user uses it (ADR 0004 §4). Then NSIS deletes the state folder after WinRice has exited.
+   - **Interactive uninstall asks one question** (user, 2026-12-04: zero residue is the promise, so cleaning up is the recommended answer). The hook's cleanup shows a native dialog:
+     - **"Go back to how it was before WinRice and delete everything" (recommended, default button):** cleanup restores "Before WinRice" for every slot (the theme transaction first, ADR 0003 §2), then removes the app ledger's items (ADR 0007 §5). If WinRice installed YASB, the same dialog has a checkbox "Also remove YASB" (UAC follows); YASB's autostart entry added by WinRice is removed either way, and YASB stays installed if another Windows user uses it (ADR 0004 §4). As its last step, after closing its database and log files, cleanup deletes the state folder.
+     - **"Keep my theme and history for a reinstall":** the desktop stays as it is and the state folder is kept, so a reinstall finds all restore points. Cleanup only removes the `winrice://` registration, which would point at a deleted program; the next WinRice start registers it again.
+     - Ticking NSIS's own "Delete app data" box selects the first answer without the question.
+   - **Silent uninstall** (`/S`, for example `winget uninstall`): no question can be asked, so nothing on the desktop is changed and the state folder is kept, exactly like the second answer. Reinstalling WinRice and choosing the first answer, or "Remove WinRice completely", cleans up.
    - **Failure stops the uninstall.** If cleanup fails or ends in "needs repair", the hook returns an error and the uninstaller aborts, so the store is never deleted under a half-finished restore.
    - **"Keep the current look" is not offered in v1** (decided 2026-12-04). The installed look points into the state folder (assets, wallpapers, scripts), so keeping it would need a detach operation that copies those files out; that is a later feature.
    - **"Remove WinRice completely"** (spec 002 F10) runs the same cleanup inside the app, where it can show progress, then starts the uninstaller with `/DELETEAPPDATA` and exits. The hook's cleanup then finds nothing left to do.
@@ -53,7 +56,7 @@ Key facts:
 - Until signing is approved, early testers see warnings; this is accepted for previews only.
 - With SignPath, Windows shows "SignPath Foundation" as the publisher, not WinRice; reputation still has to build up over the first releases.
 - Each release needs up to two SignPath approvals and a manual updater-signing step on the developer's PC. That is acceptable at this release pace and keeps the one key that can push silent updates out of CI.
-- An uninstall without "Delete app data" leaves the theme and the state folder in place on purpose; the uninstaller's wording must say so.
+- A silent uninstall, or the "keep for a reinstall" answer, leaves the theme and the state folder in place on purpose; the dialog and the docs say so.
 - The Tauri deep-link plugin's install-time registration is not used; registration and removal are WinRice's own tracked operations.
 
 ## Still to verify (before the first public release)

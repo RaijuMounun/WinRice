@@ -13,6 +13,6 @@ Facts behind these ADRs: `docs/research/2026-12-03-adr-facts.md`, `docs/research
 | 0005 | [Fetching packs](0005-fetching-packs.md) | Accepted, revised 2026-12-04 |
 | 0006 | [Performance budget](0006-performance-budget.md) | Accepted, revised 2026-12-04 |
 | 0007 | [Trust boundary and external input](0007-trust-boundary-and-external-input.md) | Accepted, revised 2026-12-04 |
-| 0008 | [Distribution, signing and updates](0008-distribution-signing-updates.md) | Proposed, revised after review |
-| 0009 | [Code structure and testing](0009-code-structure-and-testing.md) | Proposed, revised after review |
-| 0010 | [Persistence and core libraries](0010-persistence-and-core-libraries.md) | Proposed |
+| 0008 | [Distribution, signing and updates](0008-distribution-signing-updates.md) | Accepted |
+| 0009 | [Code structure and testing](0009-code-structure-and-testing.md) | Accepted |
+| 0010 | [Persistence and core libraries](0010-persistence-and-core-libraries.md) | Accepted |

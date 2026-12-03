@@ -95,7 +95,8 @@ If an earlier operation could not finish (ADR 0003): a banner on every screen: "
 
 ### F12. Uninstalling WinRice
 From Windows Settings, from "Remove WinRice completely", or silently (ADR 0008 §6):
-- The uninstaller's "Delete app data" box decides. Unticked (default): the current look and WinRice's restore points stay, so reinstalling WinRice picks up where it left off; the uninstaller says so. Ticked: every part goes back to "Before WinRice" first; a native WinRice dialog asks whether to remove the YASB that WinRice installed; then all restore points are deleted.
+- An interactive uninstall asks one question in a native WinRice dialog: **"Go back to how it was before WinRice and delete everything" (recommended, default)**, with an "Also remove YASB" checkbox if WinRice installed it, or **"Keep my theme and history for a reinstall"**. NSIS's "Delete app data" box picks the first answer without asking.
+- A silent uninstall (for example `winget uninstall`) changes nothing on the desktop and keeps the history, because it can't ask.
 - If WinRice is open: "Close WinRice first". If going back fails, the uninstall stops and WinRice shows "needs repair" when opened again.
 - "Keep the current look and delete WinRice's data" is not offered in v1.
 

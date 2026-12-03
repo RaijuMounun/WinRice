@@ -1,6 +1,6 @@
 # ADR 0009: Code structure and testing
 
-Status: Proposed (2026-12-03), revised after review (2026-12-04; findings C1, C2, I2, I3, I4, I8, I10, I19, I20, M1, M6, M8; cut-list items 5 and 6 as decided in decisions.md 2026-12-04).
+Status: Accepted (2026-12-04). Proposed (2026-12-03), revised after review (2026-12-04; findings C1, C2, I2, I3, I4, I8, I10, I19, I20, M1, M6, M8; cut-list items 5 and 6 as decided in decisions.md 2026-12-04).
 
 ## Context
 The core value (zero residue, never silently half-applied; vision, ADR 0003) is a claim that only tests can back. ADR 0003 already requires, for every operation kind, tests for apply, inverse, compare-and-swap refusal and crash recovery. Most code is written with AI assistance, so structure and automated checks have to catch mistakes a reviewer might miss. The scaffold mixes logic into Tauri commands, which makes it testable only through the app (assessment). WinRice talks to things that are slow, global or dangerous to touch in a test: the real `%APPDATA%`, HKCU, the wallpaper, fonts, `msiexec`, UAC, YASB processes and the network.

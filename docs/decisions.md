@@ -20,6 +20,11 @@ Project decisions, newest first. Read this first in every new conversation and a
 5. The user's confirmation of the review's open product choices (listed in `docs/reviews/2026-12-04-review-resolution.md`) and of vision v0.2.
 6. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-04: Review fixes applied; ADRs 0008–0010 accepted; uninstall asks
+- All review findings are applied (`docs/reviews/2026-12-04-review-resolution.md`); ADR 0010 (SQLite state, event-level YAML parser, CSS tokenizer, generated IPC types, `tracing`) added. The user left the fixer's technical defaults to me; accepted as written (subpath syntax `owner/repo//sub`, wallpaper "managed by YASB" mode, non-blocking drift notices, `update_check: false`, systray/notifications widgets allowed, YASB widget user data never removed, ask before switching a user-installed YASB, bundle identifier `io.github.raijumounun.winrice`, vision v0.2 wording).
+- **Uninstall (user):** an interactive uninstall asks; the recommended default is "go back to Before WinRice and delete everything", the alternative is "keep my theme and history for a reinstall". A silent uninstall changes nothing because it can't ask. ADR 0008 §6, spec 002 F12.
+- ADRs 0008, 0009 and 0010 accepted.
+
 ## 2026-12-04: Pre-production review: scope decisions
 An independent review of the whole document set (`docs/reviews/2026-12-04-preproduction-review.md`) found 6 critical, 22 important and 15 minor issues. All are to be fixed. Scope decisions on its "cut or postpone" list (user, 2026-12-04; the user is in no hurry and doesn't want v1 cut hard):
 - **Accepted:** v1 fetches from GitHub only (identity format stays host-qualified; GitLab/Codeberg later); YASB is installed from its official release MSI verified against a pinned hash, run through `msiexec`, not winget (the user had suggested winget only for ease; one code path is better); one core crate with modules plus the Tauri shell, split later, `pack` kept platform-independent; fuzzing once before the first public release on Linux; the 20% benchmark gate starts after v1 (measure at milestones until then); no "keep the current look" on uninstall in v1.

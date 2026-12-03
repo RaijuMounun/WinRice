@@ -1,6 +1,6 @@
 # ADR 0010: Persistence and core libraries
 
-Status: Proposed (2026-12-04), written after the pre-production review (finding I21, with parts of C1 and I4).
+Status: Accepted (2026-12-04). Proposed (2026-12-04), written after the pre-production review (finding I21, with parts of C1 and I4).
 
 ## Context
 The review found decisions that block the first milestone: how the journal, generations and index are stored on disk, which YAML library parses untrusted packs, how CSS is tokenized, how IPC types reach TypeScript, and logging. ADR 0003 needs atomic, durable commits of several records at once (a journal step and its "done" mark, a generation and its index rows). Spec 001 §6 needs a YAML parser that shows anchors, aliases, merge keys and tags so they can be refused (C1). `serde_yaml` is archived (2024-03-25) and hides these details.

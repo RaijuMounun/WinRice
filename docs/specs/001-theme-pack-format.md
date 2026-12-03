@@ -169,7 +169,7 @@ Shown only when L4 found commands. Progressive disclosure (decisions: consent wo
 | `config.yaml`, `styles.css` in the YASB config folder | WinRice | rollback (back to the baseline: restored or deleted) |
 | `yasb_colors.css` in the config folder | YASB, because the installed config has `system_colors: true` | rollback, if it did not exist in the baseline |
 | HKCU `Run` value `YASB` | WinRice (tracked) | rollback or emptying the slot, if WinRice added it |
-| `<state>\packs\…` (assets, wallpapers, scripts) | WinRice | rollback (no longer materialized); WinRice uninstall with "Delete app data" |
+| `<state>\packs\…` (assets, wallpapers, scripts) | WinRice | rollback (no longer materialized); WinRice uninstall with the clean-up answer (ADR 0008 §6) |
 | Per-user font files and HKCU `Fonts` values | WinRice | rollback, only families WinRice installed (ADR 0003 §9) |
 | The Windows wallpaper | WinRice, or YASB's wallpapers widget | rollback restores the before-image (ADR 0003 §1) |
 | `notes.json`, `todo.json`, `alarms.json`, `launchpad\` in the config folder; `%USERPROFILE%\Pictures\YASB_Screenshots` | YASB, from what the user does in widgets | never: user data. The rollback summary says where they are |
