@@ -2,20 +2,23 @@
 
 Project decisions, newest first. Read this first in every new conversation and after every context compaction. Add an entry whenever something is decided; don't rewrite old entries, supersede them. Architecture decisions that need a full write-up get an ADR in `docs/adr/` and a one-line entry here.
 
-## Where things stand (updated 2026-12-02)
+## Where things stand (updated 2026-12-04)
 
 - **Phase:** pre-production. No new feature code until vision, MVP scope, theme pack format and architecture are written and approved by the user.
+- **Documents:** vision v0.2 (`docs/vision.md`, aligned with approved decisions on 2026-12-04, awaiting the user's confirmation); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008, 0009 and the new 0010 (persistence and core libraries) proposed, revised after review. Index: `docs/adr/README.md`.
+- **Review:** the pre-production review (`docs/reviews/2026-12-04-preproduction-review.md`) was applied to all documents; finding-by-finding resolution in `docs/reviews/2026-12-04-review-resolution.md`.
 - **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
 - **Competitors:** done, `docs/research/2026-12-02-competitors.md`. Closest direct competitor: OttoRice (.NET 10 GUI, GitHub/JSON packs, WinGet deps, claims transactional rollback; created 2026-08, 0 stars, inactive since 2026-08-25; claims unverified, read its source before positioning). Others are single-tool (YASB Themes Manager, Komorice), mod managers (Windhawk) or CLI dotfile managers (chezmoi). Lessons: Linux shell suites (end-4, HyDE, ML4W) only do best-effort uninstall and break when stacked; Nix home-manager's generations + atomic switch is the clean model to copy (snapshot per apply, rollback as a first-class operation, every change tracked in a manifest).
 - **Open questions for pre-production:** see "Open" below.
 
 ## Open
 
-1. (Done: spec 001 approved.)
-2. (Done: ADRs 0001–0007 accepted.)
-3. UI/UX design: spec 002 approved; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
-5. Pre-production gaps found on 2026-12-03, to close before implementation: (a) done, licence; (b) done, privacy; (c) ADR 0008 distribution: installer, code signing (SmartScreen), WinRice's own updates, winget; (d) ADR 0009 code structure and testing: core crate separate from Tauri, fixture packs, crash-injection tests, Windows CI, Sandbox end-to-end; (e) milestone plan for v1 (build order, definition of done). Not gaps: per-feature specs (engine, validator) are written per feature; the i18n library and design tokens come with UI work.
-4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+1. (Done: spec 001 approved; revised after the 2026-12-04 review.)
+2. (Done: ADRs 0001–0007 accepted; revised after the 2026-12-04 review.)
+3. UI/UX design: spec 002 approved and revised; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
+4. Pre-production gaps found on 2026-12-03, to close before implementation: (a) done, licence; (b) done, privacy (the statement must now name the update check and pack fetches, ADR 0008 §3); (c) ADR 0008 distribution: revised after review, awaiting acceptance; (d) ADR 0009 code structure and testing: revised after review, awaiting acceptance; (e) ADR 0010 persistence and core libraries: proposed, awaiting acceptance; (f) milestone plan for v1 (build order, definition of done), still to write. Not gaps: per-feature specs (engine, validator) are written per feature; the i18n library and design tokens come with UI work.
+5. The user's confirmation of the review's open product choices (listed in `docs/reviews/2026-12-04-review-resolution.md`) and of vision v0.2.
+6. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
 ## 2026-12-04: Pre-production review: scope decisions
 An independent review of the whole document set (`docs/reviews/2026-12-04-preproduction-review.md`) found 6 critical, 22 important and 15 minor issues. All are to be fixed. Scope decisions on its "cut or postpone" list (user, 2026-12-04; the user is in no hurry and doesn't want v1 cut hard):

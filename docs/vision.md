@@ -1,6 +1,6 @@
 # WinRice: vision and MVP scope
 
-Status: v0.1, approved by the user on 2026-12-02. Source: the interview in `docs/decisions.md`.
+Status: v0.2, 2026-12-04. v0.1 was approved by the user on 2026-12-02. v0.2 brings the vision in line with decisions approved since then (command consent and scripts, 2026-12-02; scope decisions after the pre-production review, 2026-12-04; finding I16). Source: the interview in `docs/decisions.md`.
 
 ## Problem
 
@@ -17,32 +17,35 @@ A Windows user who wants a nicer, more usable desktop but doesn't know how, does
 ## Principles
 
 1. **Transactional.** Every apply is recorded in a manifest and snapshotted. Rollback is a normal operation, not a best effort. (Model: Nix home-manager generations.)
-2. **Safe by construction.** Packs are declarative: settings and assets only, never scripts or installers. The app validates every pack and refuses anything that can run code. Safety does not depend on anyone reviewing packs.
+2. **Safe by default.** Packs are declarative: settings and assets, never installers. The app validates every pack and finds everything that can run a command. By default nothing from a pack runs: commands are removed and the screen says which parts won't work. A user may choose "Install with commands, I accept the risk" after seeing every command; only then are the commands and the pack's scripts installed, and rollback removes them again. Safety does not depend on anyone reviewing packs.
 3. **Ownership tracked.** WinRice removes only what it added, including tools it installed. Tools the user already had are left alone.
 4. **Lightweight.** No background process or tray icon. The app is opened, used and closed. Recommended tool settings favour performance (for example, costly animations off by default).
-5. **No lock-in.** Packs are plain folders in GitHub repos that anyone can read.
+5. **No lock-in.** Packs are plain folders in git repos that anyone can read.
 
 ## MVP (v1)
 
-- Tool: **YASB only.** WinRice installs YASB if it is missing, and removes it on request if WinRice installed it.
-- Install a theme pack from a pasted GitHub link, pinned to the exact commit.
-- Validate the pack: appearance-only YASB settings (styles, colours, fonts, layout, allowlisted built-in widgets); command-running fields are rejected or stripped, with a clear message.
-- Apply, switch, roll back and fully remove, with zero residue.
+- Tool: **YASB only**, one pinned version per WinRice release. WinRice installs YASB if it is missing, switches it to the pinned version, and removes it on request if WinRice installed it.
+- Install a theme pack from a pasted GitHub link or a `winrice://` link, pinned to the exact commit. Other git hosts come later.
+- Validate the pack: appearance settings pass; everything that can run a command is listed. The user installs without commands (the default) or, after an explicit confirmation, with them.
+- Apply, switch, roll back and fully remove, with zero residue. Install single parts of a pack; pick a variant.
 - Wallpapers that come with a pack.
-- A simple GUI for all of the above.
+- Pack updates, shown as a plan before anything changes.
+- A simple GUI for all of the above; its accent follows the active theme (last milestone).
 
 ## Later (not in v1)
 
 - More tools: Zebar, GlazeWM, whkd with a hotkey-binding UI; komorebi low priority.
+- More git hosts: GitLab, Codeberg.
 - Export my setup as a pack: scan the user's own YASB setup, write the pack folder and manifest; the user only runs `git init` and pushes.
 - Publish from the app: after the user signs in with GitHub (OAuth device flow; the token is kept in Windows Credential Manager), WinRice creates the repo, commits the exported pack, and adds the `winrice-theme` topic.
 - Discovery through a GitHub topic (for example `winrice-theme`).
-- "Advanced" packs that show every command they run and need explicit consent.
+- Palette templates (one design, many colour palettes).
+- Keeping the current look when WinRice is uninstalled.
 
 ## Out of scope
 
 - A curated, reviewed pack catalog.
-- Running any code from a pack.
+- Running pack code without the user's explicit, informed consent.
 - System tweaks unrelated to theming (debloat, registry tweaks) the way WinUtil does them.
 
 ## Competitors

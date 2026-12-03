@@ -1,6 +1,7 @@
 # ADR 0001: App shell: Tauri 2
 
 Status: Accepted (2026-12-03)
+Revised 2026-12-04 after the pre-production review (findings I4, C3).
 
 ## Context
 WinRice is opened, used and closed; it has no background process (vision). Its core is careful system work: file transactions, registry values, scheduled tasks, fonts, wallpaper, tool installs. It needs a polished, localized UI for non-technical users. **The user's first criterion is how good the UI looks and feels; memory only decides between options that can reach a similar visual quality** (user, 2026-12-03). The developer knows Rust. The existing scaffold is Tauri 2.
@@ -19,7 +20,11 @@ Why it wins on the first criterion: the web platform has the richest tools for a
 ## Consequences
 - Memory while open is Chromium-class. Acceptable because the app is closed after use; it never runs during gaming. The installer and memory numbers found are blog-tier, so a release build is measured locally before implementation goes far (budget in ADR 0006).
 - The UI is untrusted relative to the backend: strict CSP, minimal capabilities (no shell, no fs, no opener unless needed), every IPC command validated in Rust, consent enforced in the backend (ADR 0007). This fixes the scaffold's null CSP and unused grants.
-- The WebView2 user data folder is WinRice residue and is removed by WinRice's uninstaller (ADR 0007).
+- The WebView2 user data folder is WinRice residue. Tauri puts it in `%LOCALAPPDATA%\<bundle identifier>` (checked in the Tauri 2.11 source), which is also WinRice's state folder and the folder the uninstaller deletes (ADR 0008 §6).
+- **Two windowless entry points** live in the same executable (revised 2026-12-04). `main` checks the arguments before Tauri starts, so neither creates a WebView:
+  - `--elevated-tool-step <request file>`: started through UAC for the tool step (ADR 0004 §4). It does only that step and exits.
+  - `--uninstall-cleanup`: started by the uninstaller hook (ADR 0008 §6). Any question it asks is a native Windows dialog.
+  Both accept a fixed, strictly parsed argument set and refuse anything else.
 - Frontend framework is a separate decision (ADR 0002).
 
 ## Revisit when

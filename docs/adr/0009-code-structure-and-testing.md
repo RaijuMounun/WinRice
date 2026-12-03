@@ -1,13 +1,13 @@
 # ADR 0009: Code structure and testing
 
-Status: Proposed (2026-12-03)
+Status: Proposed (2026-12-03), revised after review (2026-12-04; findings C1, C2, I2, I3, I4, I8, I10, I19, I20, M1, M6, M8; cut-list items 5 and 6 as decided in decisions.md 2026-12-04).
 
 ## Context
-The core value (zero residue, never silently half-applied; vision, ADR 0003) is a claim that only tests can back. ADR 0003 already requires, for every operation kind, tests for apply, inverse, compare-and-swap refusal and a crash at every step. Most code is written with AI assistance, so structure and automated checks have to catch mistakes a reviewer might miss. The scaffold mixes logic into Tauri commands, which makes it testable only through the app (assessment). WinRice talks to things that are slow, global or dangerous to touch in a test: the real `%APPDATA%`, HKCU, the wallpaper, fonts, winget, UAC, YASB processes and the network.
+The core value (zero residue, never silently half-applied; vision, ADR 0003) is a claim that only tests can back. ADR 0003 already requires, for every operation kind, tests for apply, inverse, compare-and-swap refusal and crash recovery. Most code is written with AI assistance, so structure and automated checks have to catch mistakes a reviewer might miss. The scaffold mixes logic into Tauri commands, which makes it testable only through the app (assessment). WinRice talks to things that are slow, global or dangerous to touch in a test: the real `%APPDATA%`, HKCU, the wallpaper, fonts, `msiexec`, UAC, YASB processes and the network.
 
 ## Options
 - **One Tauri crate, logic inside command handlers.** Least setup; logic can only be tested with the app and the real system. Rejected.
-- **A Cargo workspace with a UI-free core library and a thin Tauri shell** (chosen). The core is plain Rust, testable with `cargo test` on any Windows machine without a window.
+- **A UI-free core library and a thin Tauri shell** (chosen). The core is plain Rust, testable with `cargo test` without a window. It starts as **one crate with modules**; a four-crate workspace was considered and postponed (decided 2026-12-04), because crate boundaries cost more than they give before the code exists.
 - **A separate backend process (CLI or service) the UI talks to.** Strong isolation, but a second process, IPC and install surface for no gain at this size (ADR 0006: no process left behind). Not now; the core library makes it possible later.
 
 ## Decision
@@ -15,40 +15,53 @@ The core value (zero residue, never silently half-applied; vision, ADR 0003) is 
 ### Layout
 ```
 Cargo workspace
-  crates/winrice-core      engine: plan, journal, store, generations, operations, recovery, drift
-  crates/winrice-pack      manifest parsing and the validator L1–L6 (spec 001); pure, no system access
-  crates/winrice-fetch     host adapters, archive download and extraction (ADR 0005)
-  crates/winrice-sys       the only crate that calls Windows: filesystem replace, registry, fonts,
-                           wallpaper, processes, winget, elevation; behind traits
-  src-tauri                thin shell: typed IPC commands, window, deep links; no logic
+  crates/winrice-core      one crate, modules:
+    engine                 plan, journal, store, generations, operations, recovery, drift
+    pack                   manifest parsing and the validator L1–L6 (spec 001); pure, no system access
+    fetch                  GitHub adapter, archive download and extraction (ADR 0005)
+    sys                    traits for every system access, their fakes, and (in sys::win32,
+                           behind cfg(windows)) the only code that calls Windows
+  src-tauri                thin shell: typed IPC commands, window, deep links, the windowless
+                           entry points (ADR 0001); no logic
 frontend (Svelte, ADR 0002) talks only to src-tauri's typed commands (ADR 0007)
 ```
-- Dependencies point one way: `src-tauri` → `core` → `pack`, `fetch`, and the `sys` traits. `pack` depends on nothing of ours.
-- **System access only through traits** in `winrice-sys` (`Fs`, `Registry`, `Fonts`, `Wallpaper`, `Processes`, `ToolInstaller`, `Elevation`). Ordering never depends on the clock (sequence numbers, ADR 0003 §5), so tests need no time fake for correctness. The real implementations call Win32; test implementations are in-memory fakes that can inject failures (sharing violation, disk full, UAC declined, crash after step k).
-- The scaffold's `write_atomically` moves into `winrice-sys` as the start of the real `Fs::replace` (ADR 0003 §6).
+- Dependencies point one way: `src-tauri` → `engine` → `pack`, `fetch` and the `sys` traits. `pack` uses nothing else of ours and nothing Windows-only, so `winrice-core` builds on Linux for fuzzing (level 6). A module becomes its own crate when a boundary actually hurts.
+- **System access only through traits** in `sys` (`Fs`, `Registry`, `Fonts`, `Wallpaper`, `Processes`, `ToolInstaller`, `Elevation`, `Clock`). Ordering never depends on the clock (sequence numbers, ADR 0003 §5), but retries with backoff, rate-limit waits and log rotation do, so `Clock` (now and sleep) has a fake that tests advance by hand. The real implementations call Win32; test implementations are in-memory fakes that can inject faults: a crash at any call, sharing violation, disk full, UAC declined, a file locked for good, MSI 1618/3010.
+- The scaffold's `write_atomically` moves into `sys::win32` as the start of the real `Fs::replace` (ADR 0003 §6).
+- Persistence and the parsing libraries are chosen in ADR 0010.
 
 ### Test levels
-1. **Unit tests** in each crate, against fakes. Every operation kind: apply, inverse, compare-and-swap refusal, idempotent replay.
-2. **Crash-injection tests** for the engine: for each fixture plan with n steps, run with a fake that aborts after step k for every k in 0..n, restart recovery, and assert the system state equals either the before-state or the after-state exactly, or the engine is in "needs repair" with the pending steps named. Never anything else.
-3. **Property tests** (`proptest`) for the store and generations: random sequences of apply / rollback / prune / drift keep invariants (baseline never pruned, every retained generation rebuildable offline, sequence numbers strictly increase).
-4. **Validator fixture packs** in `tests/fixtures/packs/`: one pack per rule in spec 001 §6 (each command key path from research §4, each forbidden CSS form, traversal, symlink, oversize, alias bomb), each with the expected verdict. Real-world packs (later, the YASB gallery) are added as a regression set.
-5. **Real-filesystem integration tests** for `winrice-sys`, in a temp directory under a test-only root (never the real `%APPDATA%`): replace with `WRITE_THROUGH`, reparse-point refusal, ACL preservation, retry on a held file handle.
-6. **Fuzzing** (`cargo-fuzz`) for the untrusted parsers: manifest, YAML front door, CSS checker, archive extraction, `winrice://` grammar. Run locally and nightly, not on every push.
-7. **End-to-end on Windows Sandbox** (a `.wsb` config with a script): install WinRice, apply a pack (with a real YASB install and UAC), switch, roll back, uninstall WinRice, then diff the file tree under the profile and the HKCU registry against a snapshot taken before. The diff must be empty except for an allowlist (Windows' own noise, YASB's runtime files per spec 001 §8). Run by hand before each release; also covers the "still to verify" items in decisions.md.
+1. **Unit tests** per module, against fakes. Every operation kind: apply, inverse, compare-and-swap refusal, idempotent replay.
+2. **Crash-injection tests** for the engine. For each fixture plan, count every call into a `sys` trait (every system-level operation, not every step): n calls. Run once per k in 0..n with a fake that crashes at call k, restart recovery, and assert:
+   - after a pure crash, the system state equals the before-state or the after-state exactly; "needs repair" is a failure here;
+   - "needs repair", with the pending steps named, is accepted only when the fake also injects a persistent fault (UAC declined, a file locked past the retry budget, MSI busy).
+   This catches bugs inside a step (temp file written but not renamed, renamed but not marked done).
+3. **Property tests** (`proptest`) for the store and generations: random sequences of apply / rollback / prune / drift keep invariants (baseline never pruned, drift never pushes out real restore points, every retained generation rebuildable offline, sequence numbers strictly increase). These run on Windows CI with long runs before releases.
+4. **Validator fixture packs** in `tests/fixtures/packs/`, each with the expected verdict:
+   - one pack per rule in spec 001 §6: each command key path from research §4, each forbidden CSS form, traversal, symlink, oversize, alias bomb, each disallowed extension per folder;
+   - **parser differentials:** a merge key carrying a command, `"\x24env:PATH"`, `$ENV:` in another case, a YAML 1.1 scalar (`on`, an octal), and `//` inside `url()`;
+   - destructive verbs (`empty_bin`, `close_app`, `delete_desktop`, `open_cgm`) and forbidden `keybindings[].keys` (`ctrl+c`, `alt+tab`);
+   - stripping that would leave a dangling widget reference or a `CustomWidget` without `exec_options`: the output config must still pass L3;
+   - one gallery theme with deprecated keys.
+   Real-world packs (later, the YASB gallery) are added as a regression set.
+5. **Real-filesystem integration tests** for `sys::win32`, in a temp directory under a test-only root (never the real `%APPDATA%`): replace followed by a recovery re-check of the hash, symlink and junction refusal, a OneDrive cloud placeholder (allowed when it can be read, refused with the specific message when it can't), ACL preservation, retry on a held file handle.
+6. **Fuzzing** with `cargo-fuzz` (it runs only on Unix-like systems and needs a nightly compiler) of the `pack` parsers: manifest, YAML front door, CSS checker, archive extraction, `winrice://` grammar. It runs once before the first public release, on an `ubuntu-latest` job (or WSL), and again when a parser changes substantially. Crashes found become fixtures in level 4.
+7. **End-to-end on Windows Sandbox** (a `.wsb` config with a logon script). Scenarios: install WinRice, apply a pack with a real YASB install through `msiexec` and UAC, check the bar is running, switch, roll back, uninstall WinRice with and without "Delete app data", and a manual reinstall over an existing install. Then diff the file tree under the profile and the HKCU registry against a snapshot taken before. The allowlist is Windows' own noise plus the rows of spec 001 §8's residue contract for that scenario ("WinRice installed YASB" versus "the user's YASB"), so residue that the contract says WinRice removes fails the test. A second, non-admin account covers the standard-user UAC path and the other-profile check (ADR 0004 §4); if Sandbox can't show a UAC credential prompt for a standard user, this scenario runs in a Hyper-V VM instead (to verify). Run by hand before each release; also covers the "still to verify" items in decisions.md.
 8. **Frontend:** `svelte-check` and `eslint-plugin-svelte` (ADR 0002), component tests with Vitest for logic-bearing components (plan screen, consent choice), and an IPC contract test that each command rejects unknown or out-of-range input (ADR 0007).
 
 ### Continuous integration
-- GitHub Actions on `windows-latest`, on every push and pull request: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace`, `cargo deny` (licences compatible with MIT OR Apache-2.0, known vulnerabilities), frontend lint, `svelte-check`, Vitest, and a release build. A red build blocks merging.
-- The benchmark (ADR 0006) and Sandbox end-to-end run before each release, not on every push.
+- GitHub Actions on `windows-latest`, on every push and pull request: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace --locked`, `cargo deny` (licences compatible with MIT OR Apache-2.0, known vulnerabilities), frontend lint, `svelte-check`, Vitest, and a release build. A small `ubuntu-latest` job builds `winrice-core` and runs the `pack` tests, which keeps it buildable for fuzzing. A red build blocks merging.
+- The benchmark (ADR 0006) and Sandbox end-to-end run before releases, not on every push.
 - Tests never touch the developer's real profile, registry or wallpaper; a test that needs the real system runs only in Sandbox or CI.
 
 ### Coverage rule
 Instead of a coverage percentage: every operation kind, every validator rule and every IPC command has at least one test that fails if it is removed. Reviews check this list.
 
 ## Consequences
-- More setup before the first visible feature (workspace, traits, fakes, CI). This is the cost of being able to prove the core value.
+- More setup before the first visible feature (traits, fakes, CI). This is the cost of being able to prove the core value.
+- Crash tests at every system call run many cases per plan; fixture plans stay small to keep CI fast.
 - Fakes can drift from real Windows behaviour; level 5 and 7 tests exist to catch that, and every bug found on real Windows gets a fake-level regression test.
 - The engine can later run headless (a CLI for authors or a test harness) without changes.
 
 ## Revisit when
-The crate split causes more friction than it prevents, or Windows Sandbox stops being available on the developer's edition (Windows 11 Pro today).
+The single crate causes compile-time or boundary problems, `cargo-fuzz` gains Windows support, or Windows Sandbox stops being available on the developer's edition (Windows 11 Pro today).
