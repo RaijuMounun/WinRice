@@ -17,6 +17,11 @@ Project decisions, newest first. Read this first in every new conversation and a
 5. Pre-production gaps found on 2026-12-03, to close before implementation: (a) done, licence; (b) done, privacy; (c) ADR 0008 distribution: installer, code signing (SmartScreen), WinRice's own updates, winget; (d) ADR 0009 code structure and testing: core crate separate from Tauri, fixture packs, crash-injection tests, Windows CI, Sandbox end-to-end; (e) milestone plan for v1 (build order, definition of done). Not gaps: per-feature specs (engine, validator) are written per feature; the i18n library and design tokens come with UI work.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-03: ADR 0008 and 0009 proposed
+- **ADR 0008 (distribution):** NSIS per-user installer; free SignPath Foundation signing (Azure signing is not available in Turkey; Certum is the fallback; unsigned only for previews); Tauri updater on GitHub Releases, checked on open, asks first; winget second channel; uninstall asks "keep the look or go back to Before WinRice" and removes all of WinRice's own residue. Facts: `docs/research/2026-12-03-distribution-facts.md`.
+- **ADR 0009 (code structure and testing):** Cargo workspace (core, pack, fetch, sys, thin Tauri shell); Windows access only through traits with failure-injecting fakes; eight test levels including crash-at-every-step and a Windows Sandbox zero-residue diff; Windows CI blocks merges.
+- Both wait for the user's approval and an independent review, as 0001–0007 had.
+
 ## 2026-12-03: Licence and privacy
 - **Licence:** `MIT OR Apache-2.0` (dual, the Rust ecosystem standard and Tauri's own). `LICENSE-MIT`, `LICENSE-APACHE` and a README section added. The `license` fields in `Cargo.toml` / `package.json` are set at the clean start (those files hold uncommitted scaffold changes). Packs keep their own licences (spec 001).
 - **Privacy:** no telemetry and no automatic crash reports. Logs stay local in WinRice's state folder (rotated, size-capped, removed by WinRice's uninstaller, ADR 0007). Settings gets a "Copy diagnostic info" button that the user can paste into a GitHub issue; it shows what it contains and leaves out user paths where it can.
