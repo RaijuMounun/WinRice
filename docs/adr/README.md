@@ -13,3 +13,5 @@ Facts behind these ADRs: `docs/research/2026-12-03-adr-facts.md`, `docs/research
 | 0005 | [Fetching packs](0005-fetching-packs.md) | Accepted |
 | 0006 | [Performance budget](0006-performance-budget.md) | Accepted |
 | 0007 | [Trust boundary and external input](0007-trust-boundary-and-external-input.md) | Accepted |
+| 0008 | Distribution, signing and updates | Researching |
+| 0009 | [Code structure and testing](0009-code-structure-and-testing.md) | Proposed |
