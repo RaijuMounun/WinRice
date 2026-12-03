@@ -25,3 +25,17 @@ dist-ssr
 
 # CodeGraph
 .codegraph/
+
+# SvelteKit
+/build
+/.svelte-kit
+/package
+.env
+.env.*
+!.env.example
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Rust (workspace target at the root)
+/target/
+/src-tauri/gen/schemas

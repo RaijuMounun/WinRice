@@ -1,46 +1,37 @@
-﻿# WinRice 🍚
+﻿# WinRice
 
-WinRice is a modular, template-based, zero-residue dotfile and environment manager designed specifically for Windows ricing. It brings Linux-like ricing capabilities (such as seamless integration with Komorebi, GlazeWM, Yasb, and Zebar) into a cohesive, safe, and easily manageable ecosystem.
+Make Windows yours, safely.
 
-## 🎯 Vision & Goals
+WinRice installs and themes Windows ricing tools (YASB first) from theme packs shared as git repositories. Applying, switching and removing a theme never breaks your setup and leaves nothing behind: every change is recorded, and you can go back to any earlier point, including how your PC was before WinRice.
 
-- **Zero-Residue Rollbacks:** Modifying Windows settings or configuration files can be risky. WinRice ensures that every deployment is backed by an atomic snapshot, allowing you to instantly roll back your system to a clean state without leaving orphaned files or registry junk.
-- **Centralized Theming (Tera):** Instead of manually editing colors in a dozen different `.json`, `.yaml`, or `.lua` files, WinRice uses a central theme state. Through the Rust-based Tera template engine, a single color change cascades across your entire system dynamically.
-- **Agent-Driven Architecture:** WinRice is built from the ground up using strict Agent-Driven Development (ADD) and Test-Driven Development (TDD) methodologies, ensuring that the codebase is highly robust, heavily tested, and "Agent-Testable."
+**Status:** early development. Nothing is ready to install yet. The design is written down first:
 
-## 🚀 Current State
+- [Vision and v1 scope](docs/vision.md)
+- [Milestone plan](docs/milestones.md)
+- [Theme pack format](docs/specs/001-theme-pack-format.md) and [UX flows](docs/specs/002-ux-flows.md)
+- [Architecture decision records](docs/adr/README.md)
+- [Decision log](docs/decisions.md)
 
-The project is currently in the **backend architectural phase**. The core foundational systems have been built in Rust (Tauri backend):
+## Building
 
-1. **Atomic File Manager (`src/file_manager`):**
-   - Implements strict atomic file writes using `tempfile` to prevent corruption during power loss or application crashes.
-   - Handles localized snapshots (`backup.rs`) and instantaneous restoration (`rollback.rs`).
+Requirements: Windows 11, Rust (the version in `rust-toolchain.toml` is installed automatically by rustup), Node.js 24, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-2. **Template Engine (`src/template_engine`):**
-   - Integrates the `tera` templating engine.
-   - Safely bridges the rendering engine with the atomic file manager (`render_and_deploy`), guaranteeing that invalid templates or failed renders never corrupt an existing dotfile.
-
-## 🛠️ Testing
-
-Since the UI and CLI bindings are not yet implemented, you can verify the integrity of the core engine by running the automated test suite. The test suite includes deep mutation-tested scenarios (including hardlink verification for atomicity).
-
-```bash
-cd src-tauri
-cargo test
+```powershell
+npm ci
+npm run tauri dev
 ```
 
-## 🔮 Roadmap
+Checks that CI runs:
 
-- [x] Pre-Production Research & Agent Orchestration Loop
-- [x] Core State Management & File I/O
-- [x] Tera Template Engine Integration
-- [ ] **Tauri IPC Bindings:** Exposing the Rust backend to the frontend.
-- [ ] **React Frontend:** Building the UI for managing themes and modules.
-- [ ] **Window Manager Modules:** Official templates for Komorebi and GlazeWM.
-- [ ] **Status Bar Modules:** Official templates for Yasb and Zebar.
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm run lint
+npm run check
+```
 
----
-*Built with ❤️ and AI (TDD/ADD workflow).*
+The developer CLI (not shipped to users): `cargo run -p winrice-cli -- --version`.
 
 ## License
 

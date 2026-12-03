@@ -1,0 +1,14 @@
+[package]
+name = "winrice-core"
+description = "WinRice engine: plans, transactions, packs, fetching and system access (no UI)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

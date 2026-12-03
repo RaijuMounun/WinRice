@@ -1,0 +1,20 @@
+[package]
+name = "winrice-cli"
+description = "Developer and test CLI for the WinRice engine (ADR 0009). Not shipped in the v1 installer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "winrice"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+winrice-core = { path = "../winrice-core" }
