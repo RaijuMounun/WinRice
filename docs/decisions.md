@@ -20,6 +20,12 @@ Project decisions, newest first. Read this first in every new conversation and a
 5. The user's confirmation of the review's open product choices (listed in `docs/reviews/2026-12-04-review-resolution.md`) and of vision v0.2.
 6. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-04: Developer CLI in v1; MCP server later
+- The user proposed an MCP server, partly to make testing easier while developing from a phone over Remote Control. Split in two (approved):
+  - **`winrice-cli` in v1** as a development and test tool over the core (ADR 0009): validate, plan, apply, rollback, status, history, doctor, JSON output. Claude Code calls it directly; MCP isn't needed for that. Not shipped in the v1 installer. Real applies during development run in Windows Sandbox, not on the developer's desktop.
+  - **MCP server after v1** (vision, Later): read, validate and plan only; applying needs the native dialog on the PC; command consent never through MCP.
+- UI checks over Remote Control: the Svelte UI runs in a browser against a fake backend.
+
 ## 2026-12-04: Review fixes applied; ADRs 0008–0010 accepted; uninstall asks
 - All review findings are applied (`docs/reviews/2026-12-04-review-resolution.md`); ADR 0010 (SQLite state, event-level YAML parser, CSS tokenizer, generated IPC types, `tracing`) added. The user left the fixer's technical defaults to me; accepted as written (subpath syntax `owner/repo//sub`, wallpaper "managed by YASB" mode, non-blocking drift notices, `update_check: false`, systray/notifications widgets allowed, YASB widget user data never removed, ask before switching a user-installed YASB, bundle identifier `io.github.raijumounun.winrice`, vision v0.2 wording).
 - **Uninstall (user):** an interactive uninstall asks; the recommended default is "go back to Before WinRice and delete everything", the alternative is "keep my theme and history for a reinstall". A silent uninstall changes nothing because it can't ask. ADR 0008 §6, spec 002 F12.

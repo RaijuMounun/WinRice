@@ -1,6 +1,6 @@
 # ADR 0009: Code structure and testing
 
-Status: Accepted (2026-12-04). Proposed (2026-12-03), revised after review (2026-12-04; findings C1, C2, I2, I3, I4, I8, I10, I19, I20, M1, M6, M8; cut-list items 5 and 6 as decided in decisions.md 2026-12-04).
+Status: Accepted (2026-12-04). Revised 2026-12-04: `winrice-cli` added. Proposed (2026-12-03), revised after review (2026-12-04; findings C1, C2, I2, I3, I4, I8, I10, I19, I20, M1, M6, M8; cut-list items 5 and 6 as decided in decisions.md 2026-12-04).
 
 ## Context
 The core value (zero residue, never silently half-applied; vision, ADR 0003) is a claim that only tests can back. ADR 0003 already requires, for every operation kind, tests for apply, inverse, compare-and-swap refusal and crash recovery. Most code is written with AI assistance, so structure and automated checks have to catch mistakes a reviewer might miss. The scaffold mixes logic into Tauri commands, which makes it testable only through the app (assessment). WinRice talks to things that are slow, global or dangerous to touch in a test: the real `%APPDATA%`, HKCU, the wallpaper, fonts, `msiexec`, UAC, YASB processes and the network.
@@ -21,6 +21,7 @@ Cargo workspace
     fetch                  GitHub adapter, archive download and extraction (ADR 0005)
     sys                    traits for every system access, their fakes, and (in sys::win32,
                            behind cfg(windows)) the only code that calls Windows
+  crates/winrice-cli       developer and test CLI over winrice-core; no logic of its own
   src-tauri                thin shell: typed IPC commands, window, deep links, the windowless
                            entry points (ADR 0001); no logic
 frontend (Svelte, ADR 0002) talks only to src-tauri's typed commands (ADR 0007)
@@ -29,6 +30,7 @@ frontend (Svelte, ADR 0002) talks only to src-tauri's typed commands (ADR 0007)
 - **System access only through traits** in `sys` (`Fs`, `Registry`, `Fonts`, `Wallpaper`, `Processes`, `ToolInstaller`, `Elevation`, `Clock`). Ordering never depends on the clock (sequence numbers, ADR 0003 §5), but retries with backoff, rate-limit waits and log rotation do, so `Clock` (now and sleep) has a fake that tests advance by hand. The real implementations call Win32; test implementations are in-memory fakes that can inject faults: a crash at any call, sharing violation, disk full, UAC declined, a file locked for good, MSI 1618/3010.
 - The scaffold's `write_atomically` moves into `sys::win32` as the start of the real `Fs::replace` (ADR 0003 §6).
 - Persistence and the parsing libraries are chosen in ADR 0010.
+- **`winrice-cli`** (added 2026-12-04, user): `validate <pack dir>`, `plan`, `apply <plan id>`, `rollback <generation>`, `status`, `history`, `doctor`, with JSON output for scripts and AI agents. It lets the developer and Claude Code test the engine without the UI, including over Remote Control, and drives the Sandbox end-to-end tests (level 7). Same rules as the app: the same plan hash is required to apply, and consent to install commands is given only in the native dialog (ADR 0007), never by a flag. In v1 it is a development tool, not shipped in the installer; shipping it is decided together with the MCP server (vision, Later).
 
 ### Test levels
 1. **Unit tests** per module, against fakes. Every operation kind: apply, inverse, compare-and-swap refusal, idempotent replay.

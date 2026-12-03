@@ -41,6 +41,7 @@ A Windows user who wants a nicer, more usable desktop but doesn't know how, does
 - Discovery through a GitHub topic (for example `winrice-theme`).
 - Palette templates (one design, many colour palettes).
 - Keeping the current look when WinRice is uninstalled.
+- An MCP server so a user's AI assistant can work with WinRice ("make my desktop Catppuccin"), built over the same core as `winrice-cli` (ADR 0009). Rules: it can read state, search and validate packs and build plans; applying always needs the user's approval in WinRice's native dialog on that PC; consent to install commands is never given through MCP. It runs only while the AI client runs it (no background process).
 
 ## Out of scope
 
