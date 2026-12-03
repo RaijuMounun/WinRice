@@ -4,8 +4,8 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## Where things stand (updated 2026-12-04)
 
-- **Phase:** pre-production. No new feature code until vision, MVP scope, theme pack format and architecture are written and approved by the user.
-- **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (draft). Index: `docs/adr/README.md`.
+- **Phase:** pre-production finished 2026-12-04; next is M0 of `docs/milestones.md`. Each feature still gets an approved spec before code.
+- **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (approved). Index: `docs/adr/README.md`.
 - **Review:** the pre-production review (`docs/reviews/2026-12-04-preproduction-review.md`) was applied to all documents; finding-by-finding resolution in `docs/reviews/2026-12-04-review-resolution.md`.
 - **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
 - **Competitors:** done, `docs/research/2026-12-02-competitors.md`. Closest direct competitor: OttoRice (.NET 10 GUI, GitHub/JSON packs, WinGet deps, claims transactional rollback; created 2026-08, 0 stars, inactive since 2026-08-25; claims unverified, read its source before positioning). Others are single-tool (YASB Themes Manager, Komorice), mod managers (Windhawk) or CLI dotfile managers (chezmoi). Lessons: Linux shell suites (end-4, HyDE, ML4W) only do best-effort uninstall and break when stacked; Nix home-manager's generations + atomic switch is the clean model to copy (snapshot per apply, rollback as a first-class operation, every change tracked in a manifest).
@@ -16,9 +16,14 @@ Project decisions, newest first. Read this first in every new conversation and a
 1. (Done: spec 001 approved; revised after the 2026-12-04 review.)
 2. (Done: ADRs 0001–0007 accepted; revised after the 2026-12-04 review.)
 3. UI/UX design: spec 002 approved and revised; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
-4. Pre-production gaps found on 2026-12-03: all closed (licence, privacy, ADRs 0008–0010 accepted) except the milestone plan: `docs/milestones.md`, drafted 2026-12-04, waiting for approval. The privacy statement must name the update check and pack fetches (ADR 0008 §3).
+4. Pre-production gaps found on 2026-12-03: all closed (licence, privacy, ADRs 0008–0010 accepted) including the milestone plan (`docs/milestones.md`, approved 2026-12-04). The privacy statement must name the update check and pack fetches (ADR 0008 §3).
 5. (Done: the review's open product choices and vision v0.2 confirmed, 2026-12-04.)
-6. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-04: Milestone plan approved; pre-production done
+- `docs/milestones.md` approved: M0 clean start and spikes, M1 engine, M2 validator, M3 YASB end to end, M4 fetching and links, M5 app (prototype first), M6 distribution and first public preview, M7 YASB gallery import, M8 polish and v1.0; plus the v1 definition of done.
+- No scaffold code is reused, not even `write_atomically` (user: it is small enough to rewrite; ADR 0003 and 0009 revised).
+- Next phase: M0. The clickable prototype can be done any time before M5.
 
 ## 2026-12-04: Developer CLI in v1; MCP server later
 - The user proposed an MCP server, partly to make testing easier while developing from a phone over Remote Control. Split in two (approved):

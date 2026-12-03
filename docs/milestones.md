@@ -1,6 +1,6 @@
 # WinRice v1 milestone plan
 
-Status: draft, 2026-12-04. Waiting for the user's approval.
+Status: approved by the user, 2026-12-04.
 Inputs: `docs/vision.md` (MVP), specs 001–002, ADRs 0001–0010, `docs/decisions.md`.
 
 ## How we build
@@ -15,7 +15,7 @@ Inputs: `docs/vision.md` (MVP), specs 001–002, ADRs 0001–0010, `docs/decisio
 
 ### M0. Clean start and spikes
 Goal: a clean repository and answers to the facts we haven't verified yet.
-- Remove the Gemini scaffold. Keep `write_atomically` as the seed of `Fs::replace`; keep nothing else unless a spec asks for it. Rewrite the README to match the vision.
+- Remove the whole Gemini scaffold, including `write_atomically` (rewritten from scratch in M1 with its tests). Rewrite the README to match the vision.
 - Create the workspace layout (ADR 0009): `winrice-core`, `winrice-cli`, `src-tauri`, Svelte frontend. Set the licence fields, the bundle identifier, the Svelte 5 rules file and lint config (ADR 0002).
 - CI on `windows-latest`: fmt, clippy, tests, `cargo deny`, frontend lint and `svelte-check`.
 - Windows Sandbox harness: a `.wsb` config and a script that snapshots the profile and HKCU, runs a scenario and diffs.

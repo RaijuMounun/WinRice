@@ -43,7 +43,7 @@ The core value is that applying, switching and removing themes never breaks anyt
 - Rollback is exact for everything WinRice touched, including files and directories that did not exist before (the scaffold could not do this). Where Windows can't be restored exactly (some wallpaper modes), the user is told before the change.
 - Every operation kind needs tests for apply, inverse, compare-and-swap refusal, and a crash at every call into the system (ADR 0009 level 2).
 - The store is not small: it holds font files (a Nerd Font family is tens of MB) and wallpapers (often 5–20 MB each). Content addressing stores each file once across commits and generations, pruning keeps it bounded, and Settings shows the size per restore point.
-- `write_atomically` from the scaffold is the starting point for item 6, extended with flush, reparse-point checks, retry and failure-path tests.
+- Item 6 is written from scratch with its tests (decided 2026-12-04); the scaffold's `write_atomically` is not reused.
 
 ## Revisit when
 A supported tool needs machine-wide or elevated changes beyond its installer, or Windows offers a supported transaction API.
