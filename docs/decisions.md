@@ -16,6 +16,16 @@ Project decisions, newest first. Read this first in every new conversation and a
 3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
 
+## 2026-12-03: History, storage and variants approved; palette templating is the long-term palette model
+- **Approved by the user:** append-only generation history, whole-file content-addressed storage, and variants as file overrides (entry below).
+- **Palette templating (planned, after v1 core; the user wants it done the clean, maintainable way).** Goal: one design, many colour palettes, without copying whole `styles.css` files per palette. Model:
+  - The author writes one `styles.css.tera` (and optionally `config.yaml.tera`) with named colour slots, for example `{{ palette.base }}`, `{{ palette.accent }}`.
+  - Each palette is a small data file (`palettes/mocha.json`) mapping slot names to colours. A variant can then be just "use palette X".
+  - WinRice renders the template with the chosen palette at apply time and writes a plain `styles.css`; YASB never sees templates. The rendered output is what the validator checks and what the generation records.
+  - A WinRice-defined standard slot vocabulary (base, surface, text, accent, red, green, ...) lets palettes be shared across designs (any design + any Catppuccin/Nord/Gruvbox palette). Authors may add their own slots.
+  - The template language is restricted to variable substitution and simple filters (lighten/darken/alpha); no loops, includes or file access, so a template can't do more than produce CSS text.
+  - Whole-file variants stay supported, so authors are never forced into templating.
+
 ## 2026-12-02: Generation history, variants, install links (proposals awaiting approval unless marked)
 - **Append-only history (proposal).** Rolling back never deletes history: going from generation 9 back to 8 creates generation 10 with 8's state, and the next change is 11. Old 9 stays reachable. (Nix model; like `git revert`, not `git reset`.) Old generations are pruned by count/age.
 - **Storage (proposal).** Before-images are whole files in a content-addressed store (stored once per unique content). Config files are KBs, so even 1000 generations stay in the tens of MB; no diffs. Pack assets are not snapshotted (re-fetchable from the pinned commit); only files that existed before WinRice touched them are. Manual edits made outside WinRice are captured as a "manual changes" generation the next time WinRice runs (no background watcher). The state format is versioned and migrated on upgrade; during early development an upgrade may warn that old generations can't be restored.
