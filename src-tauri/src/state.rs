@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,13 +15,13 @@ impl Default for ThemeState {
 }
 
 pub struct WinRiceState {
-    pub theme: Mutex<ThemeState>,
+    pub theme: RwLock<ThemeState>,
 }
 
 impl WinRiceState {
     pub fn new() -> Self {
         Self {
-            theme: Mutex::new(ThemeState::default()),
+            theme: RwLock::new(ThemeState::default()),
         }
     }
 }
@@ -39,7 +39,7 @@ mod tests {
     #[test]
     fn test_winrice_state_initialization() {
         let state = WinRiceState::new();
-        let theme = state.theme.lock().unwrap();
+        let theme = state.theme.read().unwrap();
         assert_eq!(theme.current_theme, "default", "Initial theme should be 'default'");
     }
 
@@ -47,10 +47,10 @@ mod tests {
     fn test_winrice_state_mutation() {
         let state = WinRiceState::new();
         {
-            let mut theme = state.theme.lock().unwrap();
+            let mut theme = state.theme.write().unwrap();
             theme.current_theme = "dracula".to_string();
         }
-        let theme = state.theme.lock().unwrap();
+        let theme = state.theme.read().unwrap();
         assert_eq!(theme.current_theme, "dracula", "State mutation failed across locks");
     }
 
