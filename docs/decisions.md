@@ -13,8 +13,13 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 1. (Done: spec 001 approved.)
 2. (Done: ADRs 0001–0007 accepted.)
-3. UI/UX design after the specs: Claude design artifacts (included in Pro), no paid tools.
+3. UI/UX design: spec 002 approved; next is the clickable prototype with Claude design artifacts (included in Pro), no paid tools.
 4. Uncommitted Gemini changes in the working tree: discard or keep pieces when the new structure is set up (the user approved a clean start after the ADRs).
+
+## 2026-12-03: Spec 002 (UX flows) approved; positioning and visual direction
+- **Spec 002 approved** (`docs/specs/002-ux-flows.md`): four places (Discover, My setup, History, Settings), flows F1–F10. Default retention: **30 restore points**.
+- **Positioning:** "make Windows yours, safely". Not "Windows is bad, we fix it" (alienates the target user, hurts trust in a tool that asks for UAC) and not a plain Windows helper (the user's worry: looking like Windows feels like "more of the same").
+- **Visual direction (the user liked the hybrid):** behaves like Windows (chrome, subtle Mica, keyboard, dialogs), looks like WinRice (own accent and heading typeface, dark showcase surfaces, theme previews largest). Proposed signature: the app's accent follows the active theme's palette, with an AA contrast fallback. Details in spec 002 §6.
 
 ## 2026-12-03: ADRs 0001–0007 accepted after an independent review
 The user approved the ADRs and asked for very high care. An independent review (Opus) found 3 critical, 8 important and 4 minor issues; all were fixed before acceptance. Index: `docs/adr/README.md`. Changes that correct earlier entries:

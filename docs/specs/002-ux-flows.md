@@ -1,6 +1,6 @@
 # Spec 002: UX flows (v1)
 
-Status: draft, 2026-12-03. Waiting for the user's approval. The clickable prototype is built from this after approval.
+Status: approved by the user, 2026-12-03 (open questions resolved in section 5). The clickable prototype is built from this.
 Inputs: `docs/vision.md`, spec 001, ADRs 0003, 0004, 0007, `docs/decisions.md`.
 
 ## 1. UX principles
@@ -80,6 +80,14 @@ If an earlier operation could not finish (ADR 0003): a banner on every screen: "
 ## 4. Later flows (not in the v1 prototype)
 YASB gallery import (v1 milestone after the core), export my setup as a pack, publish to GitHub, topic discovery, palette templates.
 
-## 5. Open questions for the user
-1. Visual direction for the prototype (see the reply that accompanies this draft).
-2. Restore points kept by default: 30?
+## 5. Resolved questions (user, 2026-12-03)
+1. Restore points kept by default: 30.
+2. Visual direction: "Windows behaviour, WinRice personality" (section 6).
+
+## 6. Visual direction
+
+Positioning: WinRice is neither "Windows is bad, we fix it" nor a plain Windows helper. It is "make Windows yours, safely". An anti-Windows tone would scare the target user and undercut trust in a tool that asks for UAC; a Settings-app look would make WinRice feel like more of the same.
+
+- **Behaves like Windows:** window chrome and caption buttons, a subtle Mica backdrop, scrolling, keyboard and focus rules, dialogs and UAC wording. This is where trust comes from.
+- **Looks like WinRice:** its own accent, heading typeface and dark showcase surfaces; not the default Windows blue, not grey Settings-style lists. Theme previews are the largest thing on Discover and theme pages.
+- **Wears your rice (proposed signature):** the app's accent follows the palette of the active theme, so the app itself changes when the desktop does. Falls back to the WinRice accent when nothing is applied. Contrast is checked against WCAG AA; a palette that fails falls back.
