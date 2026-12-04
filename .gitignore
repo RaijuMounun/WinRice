@@ -39,3 +39,6 @@ vite.config.ts.timestamp-*
 # Rust (workspace target at the root)
 /target/
 /src-tauri/gen/schemas
+
+# Sandbox harness output
+/tools/sandbox/results/

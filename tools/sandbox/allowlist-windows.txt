@@ -1,0 +1,3 @@
+# Windows' own noise inside Windows Sandbox. Keep each pattern as narrow as possible
+# and say why; anything WinRice causes must not be hidden here.
+# Filled from real no-op runs (milestone M0), not guessed.
