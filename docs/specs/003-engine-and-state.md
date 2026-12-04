@@ -65,7 +65,7 @@ Rules:
 - `generations(seq PRIMARY KEY, kind, label_key, label_args, created_at, pinned)`: `kind` is `baseline`, `apply`, `restore`, `drift`, `remove`; `seq` is monotonic and never reused; `created_at` is for display only. The label is an i18n key plus arguments, never a sentence, so history shows in the user's language.
 - `generation_entries(seq, resource_key, state)`: the full snapshot; `state` is the serialized resource state (section 3.2).
 - `active(id = 1, seq)`: the generation the system should match.
-- `journal(txn PRIMARY KEY, target_seq, plan_hash, status, started_at)`: `status` is `pending`, `committed`, `rolled_back`, `needs_repair`.
+- `journal(txn PRIMARY KEY, target_seq, plan_hash, status, started_at, retries, resolution)`: `status` is `pending`, `committed`, `rolled_back`, `needs_repair`; `retries` counts failed recovery runs (the UI uses it for the restart hint); `resolution` is null or `keep_as_is` (section 7).
 - `journal_steps(txn, idx, kind, resource_key, before, after, temp_name, status)`: `status` is `todo`, `done`, `undone`.
 - `blobs(hash PRIMARY KEY, size, added_at)`.
 - `app_ledger(item PRIMARY KEY, kind, data)`: WinRice's own residue (ADR 0003 §5), outside generations.
@@ -95,6 +95,13 @@ On every start, before anything else, WinRice looks for a journal in `pending` o
   - anything else: a **conflict** (someone changed it in between).
 - Then roll back everything treated as done, newest first, with CAS inverses; delete the journal's temp files; set `rolled_back`. (Tool transactions that MSI already completed are rolled forward instead; that rule arrives with spec 005.)
 - A conflict, a file still locked after the retry budget, or any inverse that fails sets `needs_repair`. The state stores which steps are pending and why. While it is set, new applies and restores are refused; the UI shows the banner (spec 002 F9) and the CLI `status` shows it. "Try again" re-runs recovery. For a conflict, recovery keeps the user's current content (it is saved to the store first) and the step's inverse is skipped, so nothing the user did is lost; the result is recorded as a drift generation.
+
+**Last-resort way out ("Keep things as they are").** If recovery keeps failing, the user can accept the current state instead of waiting. The engine then, under the state lock:
+1. reads every resource the journal touches (plus the active generation's resources), saving each file's current content into the store;
+2. in one SQLite transaction, records a `drift` generation holding exactly what it read (label key `history.keptAsIs`), sets it active, and sets the journal to `rolled_back` with a `resolved_by = keep_as_is` note;
+3. deletes the journal's temp files it can; ones still locked are added to the app ledger and removed on a later start.
+
+Nothing on the system is changed, nothing is deleted, and every earlier generation stays restorable. If a resource cannot even be read (for example still locked), that resource is recorded with its active-generation state and marked `tracked = false` until the next drift check can read it. The UI offers this only after the retry has failed (spec 002 F9); the CLI has `resolve --keep-as-is`. The `journal` table gets a nullable `resolution` column for the note.
 
 The guarantee (ADR 0003 §3): never silently half-applied.
 
@@ -126,6 +133,7 @@ Drift is any managed resource whose current state differs from the active genera
 - `rollback <seq>`: builds and prints the plan to generation `seq`; applies it with `--hash`.
 - `status`: active generation, drift, `needs_repair` details.
 - `history`: generations, newest first.
+- `resolve --retry` / `resolve --keep-as-is`: re-run recovery, or take the last-resort way out (section 7).
 - `doctor`: checks the store (every referenced blob exists and matches its hash) and the schema version.
 - `--json` on every command for scripts and agents. A test-only build flag adds `--crash-after <n>`, which aborts after the n-th system call so crash recovery can be exercised from the command line.
 
@@ -133,6 +141,7 @@ Drift is any managed resource whose current state differs from the active genera
 
 - ADR 0009 level 1: every operation kind has tests for apply, inverse, CAS refusal and idempotent replay.
 - ADR 0009 level 2: for each fixture plan, a crash after every system call k, then recovery, leaves the system equal to the before-state, or in `needs_repair` with the pending steps named. Nothing else.
+- "Keep things as they are": from any `needs_repair` reached in the level 2 runs, it changes nothing on the system, records a drift generation equal to what is on disk, lifts the block, and leaves every earlier generation restorable.
 - ADR 0009 level 3: random sequences of apply, rollback, drift and prune keep the invariants: `seq` strictly increases; the baseline and the active generation are never pruned; every kept generation can be rebuilt from the store alone; consecutive drift generations are merged.
 - ADR 0009 level 5: real-filesystem tests for replace, reparse-point refusal, ACL preservation and retry on a held handle.
 - Sandbox (level 7), once enabled: a CLI scenario that writes files and HKCU values under the test roots, rolls back to the baseline, and produces an empty diff.

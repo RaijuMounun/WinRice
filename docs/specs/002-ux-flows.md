@@ -79,6 +79,8 @@ When WinRice starts or builds a plan, if something it manages was changed outsid
 
 ### F9. Needs repair
 If an earlier operation could not finish (ADR 0003): a banner on every screen: "An earlier change didn't finish: 2 steps pending", with "Try again" and "Details". New applies are disabled until it is fixed.
+- After three failed tries in a row, the banner suggests restarting the PC and trying again (most locks clear on restart).
+- After that, "Details" also offers a last resort: "Keep things as they are". It explains that nothing is deleted: the current state, half-finished parts included, is saved as a "manual changes" restore point, the block is lifted, and any earlier point can still be restored from History. It asks for confirmation before acting.
 
 ### F10. Settings
 - Language.
