@@ -1,0 +1,189 @@
+//! ADR 0009 level 5: the real file system, in a temp directory only.
+#![cfg(windows)]
+
+use std::fs::OpenOptions;
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+use winrice_core::sys::retry::{RetryPolicy, with_retry};
+use winrice_core::sys::win32::WinFs;
+use winrice_core::sys::{Fs, Node, SysError, SystemClock};
+
+fn temp() -> tempfile::TempDir {
+    tempfile::tempdir().expect("temp dir")
+}
+
+#[test]
+fn node_kinds() {
+    let dir = temp();
+    let f = dir.path().join("f.txt");
+    std::fs::write(&f, b"hello").expect("write");
+    assert_eq!(WinFs.node(dir.path()), Ok(Node::Dir));
+    assert_eq!(WinFs.node(&f), Ok(Node::File { size: 5 }));
+    assert_eq!(WinFs.node(&dir.path().join("none")), Ok(Node::Absent));
+    assert_eq!(
+        WinFs.node(&dir.path().join(r"none\deeper")),
+        Ok(Node::Absent)
+    );
+}
+
+#[test]
+fn write_new_then_replace_existing_and_absent() {
+    let dir = temp();
+    let target = dir.path().join("config.yaml");
+    let tmp = dir.path().join(".config.yaml.wr-1-0.tmp");
+
+    WinFs.write_new(&tmp, b"first").expect("write temp");
+    assert_eq!(
+        WinFs.write_new(&tmp, b"again"),
+        Err(SysError::AlreadyExists)
+    );
+    WinFs.replace(&tmp, &target).expect("replace onto absent");
+    assert_eq!(WinFs.read(&target), Ok(b"first".to_vec()));
+    assert_eq!(WinFs.node(&tmp), Ok(Node::Absent));
+
+    WinFs.write_new(&tmp, b"second").expect("write temp");
+    WinFs.replace(&tmp, &target).expect("replace existing");
+    assert_eq!(WinFs.read(&target), Ok(b"second".to_vec()));
+}
+
+#[test]
+fn dirs_and_listing() {
+    let dir = temp();
+    let d = dir.path().join("d");
+    WinFs.create_dir(&d).expect("create");
+    assert_eq!(WinFs.create_dir(&d), Err(SysError::AlreadyExists));
+    assert_eq!(
+        WinFs.create_dir(&dir.path().join(r"x\y")),
+        Err(SysError::NotFound),
+        "parent must exist"
+    );
+    WinFs.write_new(&d.join("Ä.txt"), b"").expect("write");
+    assert_eq!(WinFs.list_dir(&d), Ok(vec!["Ä.txt".to_owned()]));
+    assert_eq!(WinFs.remove_dir(&d), Err(SysError::NotEmpty));
+    WinFs.remove_file(&d.join("Ä.txt")).expect("remove");
+    WinFs.remove_dir(&d).expect("remove dir");
+    assert_eq!(WinFs.remove_file(&d.join("Ä.txt")), Err(SysError::NotFound));
+}
+
+fn mklink_junction(link: &Path, target: &Path) -> bool {
+    // Junctions need no admin rights or developer mode, unlike symbolic links.
+    Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn junctions_are_links_and_never_read_through() {
+    let dir = temp();
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).expect("dir");
+    std::fs::write(real.join("f"), b"secret").expect("write");
+    let link = dir.path().join("link");
+    assert!(mklink_junction(&link, &real), "mklink /J failed");
+
+    assert_eq!(WinFs.node(&link), Ok(Node::Link));
+    assert_eq!(WinFs.read(&link), Err(SysError::LinkRefused));
+    // Removing the junction itself must not touch its target.
+    std::fs::remove_dir(&link).expect("remove junction");
+    assert_eq!(WinFs.read(&real.join("f")), Ok(b"secret".to_vec()));
+}
+
+/// Opens `path` the way an aggressive scanner might: no sharing at all.
+fn hold_exclusively(path: &Path) -> std::fs::File {
+    OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("open exclusively")
+}
+
+#[test]
+fn replace_over_a_held_file_is_a_sharing_violation() {
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+
+    let held = hold_exclusively(&target);
+    let err = WinFs.replace(&tmp, &target).expect_err("target is held");
+    drop(held);
+    assert_eq!(err, SysError::SharingViolation, "got {err:?}");
+    assert_eq!(WinFs.read(&target), Ok(b"old".to_vec()), "nothing changed");
+}
+
+#[test]
+fn retry_waits_out_a_short_hold() {
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+
+    let held = hold_exclusively(&target);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    let start = Instant::now();
+    with_retry(&SystemClock, &RetryPolicy::default(), || {
+        WinFs.replace(&tmp, &target)
+    })
+    .expect("succeeds once released");
+    releaser.join().expect("thread");
+    assert!(start.elapsed() >= Duration::from_millis(250));
+    assert_eq!(WinFs.read(&target), Ok(b"new".to_vec()));
+}
+
+#[test]
+fn retry_gives_up_on_a_lasting_hold() {
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+
+    let _held = hold_exclusively(&target);
+    let policy = RetryPolicy {
+        budget: Duration::from_millis(300),
+        ..RetryPolicy::default()
+    };
+    let r = with_retry(&SystemClock, &policy, || WinFs.replace(&tmp, &target));
+    assert_eq!(r, Err(SysError::SharingViolation));
+}
+
+#[test]
+fn read_only_target_stays_access_denied() {
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    let mut perms = std::fs::metadata(&target).expect("meta").permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&target, perms.clone()).expect("set read-only");
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+
+    let r = WinFs.replace(&tmp, &target);
+    let removed = WinFs.remove_file(&target);
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&target, perms).expect("clear read-only");
+    assert_eq!(r, Err(SysError::AccessDenied), "not retried as a lock");
+    assert_eq!(removed, Err(SysError::AccessDenied));
+}
+
+#[test]
+fn remove_of_a_held_file_is_a_sharing_violation() {
+    let dir = temp();
+    let f = dir.path().join("f");
+    std::fs::write(&f, b"x").expect("write");
+    let held = hold_exclusively(&f);
+    let r = WinFs.remove_file(&f);
+    drop(held);
+    assert_eq!(r, Err(SysError::SharingViolation));
+}
