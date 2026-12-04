@@ -1,0 +1,143 @@
+# Spec 003: Engine and state format (milestone M1)
+
+Status: draft, 2026-12-04. Waiting for the user's approval.
+Inputs: ADR 0003 (transactions and generations), ADR 0009 (structure and testing), ADR 0010 (SQLite, logging), `docs/milestones.md` M1.
+
+## 1. Goal and scope
+
+M1 builds the part of WinRice that makes the core value true: a change is either fully applied, fully rolled back, or clearly reported as "needs repair", and any restore point can be rebuilt offline.
+
+- **In M1:** files and directories, HKCU registry keys and values, the journal, the store, generations, drift, retention, recovery, the state lock, and the CLI commands that drive them.
+- **Later (spec 005, M3):** wallpaper, fonts, YASB stop/start and health check, tool install/switch/uninstall, slots and baselines as the user sees them. The model below is built so they add new operation kinds without changing the format.
+
+## 2. The model in one paragraph
+
+WinRice manages a set of **resources** (a file, a directory, a registry key, a registry value). A **generation** is a complete snapshot of the desired content of every managed resource, not a diff. To change the system, WinRice computes the difference between the current state and a target generation; that difference is a **plan** of typed **steps**. Applying a plan runs the steps under a write-ahead **journal**; when every step has been checked, the target generation is committed. Rolling back to generation N is the same thing with N's snapshot as the target, so it appends a new generation (ADR 0003 §5). This is the Nix home-manager model: snapshots are the truth, plans are derived.
+
+## 3. Resources
+
+### 3.1 Resource keys
+Every managed resource has a stable key:
+- `file:{RoamingAppData}\yasb\config.yaml`, `dir:{LocalAppData}\<bundle id>\packs\…`
+- `regkey:HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `regval:HKCU\…\Run|YASB`
+
+Paths are stored with a **known-folder token** first (`{Profile}`, `{RoamingAppData}`, `{LocalAppData}`, `{State}`), resolved through `SHGetKnownFolderPath` at run time, so a moved or redirected profile folder still resolves. Comparison is case-insensitive using Windows' ordinal rules. A path that resolves outside the allowed roots (section 9) is refused.
+
+### 3.2 Resource states
+- `Absent`
+- `File { hash, size }` (content in the store; attributes and ACLs are preserved by the replace, not recorded)
+- `Dir`
+- `RegKey`
+- `RegValue { kind, data }` (`REG_SZ`, `REG_EXPAND_SZ`, `REG_DWORD`, `REG_QWORD`, `REG_BINARY`, `REG_MULTI_SZ`; data stored raw, never expanded)
+
+## 4. Operations and steps
+
+A step is one operation on one resource with an expected `before` and an `after` state. Kinds in M1:
+
+| Kind | Does | Inverse |
+| :- | :- | :- |
+| `CreateDir` | `Absent → Dir` | remove the directory if empty |
+| `RemoveDir` | `Dir → Absent` (only empty) | create it |
+| `WriteFile` | any of `Absent / File(a)` → `File(b)` | write `File(a)` back, or delete |
+| `DeleteFile` | `File(a) → Absent` | write `File(a)` back |
+| `CreateRegKey` / `DeleteRegKey` | key present or absent (delete only if empty) | the opposite |
+| `SetRegValue` / `DeleteRegValue` | value `before → after` | set `before` back, or delete |
+
+Rules:
+- **Compare-and-swap:** a step runs only if the resource's current state equals `before`; its inverse runs only if the current state equals `after`. Anything else is a conflict (section 7).
+- **Verify after acting:** after each step WinRice reads the resource again and checks it equals `after` before marking the step done.
+- **Order:** directories are created parent-first and removed child-first; files before the registry values that point to them; all removals after all writes. The order is computed, never taken from a pack.
+- **File replacement** follows ADR 0003 §6: temp file in the target's directory named `.<name>.wr-<txn>-<step>.tmp`, flushed, then `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`; name-surrogate reparse points refused; cloud-file placeholders read (downloaded) first; sharing violations retried with backoff up to 10 seconds, then the step fails.
+
+## 5. State on disk
+
+`<state>` is `%LOCALAPPDATA%\io.github.raijumounun.winrice` (ADR 0008 §6).
+
+```
+<state>\winrice.db        SQLite (WAL, synchronous=FULL), schema below
+<state>\store\ab\cd…      blobs named by SHA-256 (first two hex chars as folder)
+<state>\logs\             tracing output, size-capped (privacy decision)
+<state>\lock              exclusive lock while WinRice runs (single instance)
+```
+
+### 5.1 Tables (schema version 1)
+- `meta(key, value)`: `schema_version`, `created_by_version`.
+- `generations(seq PRIMARY KEY, kind, label_key, label_args, created_at, pinned)`: `kind` is `baseline`, `apply`, `restore`, `drift`, `remove`; `seq` is monotonic and never reused; `created_at` is for display only. The label is an i18n key plus arguments, never a sentence, so history shows in the user's language.
+- `generation_entries(seq, resource_key, state)`: the full snapshot; `state` is the serialized resource state (section 3.2).
+- `active(id = 1, seq)`: the generation the system should match.
+- `journal(txn PRIMARY KEY, target_seq, plan_hash, status, started_at)`: `status` is `pending`, `committed`, `rolled_back`, `needs_repair`.
+- `journal_steps(txn, idx, kind, resource_key, before, after, temp_name, status)`: `status` is `todo`, `done`, `undone`.
+- `blobs(hash PRIMARY KEY, size, added_at)`.
+- `app_ledger(item PRIMARY KEY, kind, data)`: WinRice's own residue (ADR 0003 §5), outside generations.
+- `settings(key, value)`: retention (default 30) and other preferences.
+
+### 5.2 Write order
+A blob is written to a temp file, flushed and renamed into `store\` **before** any row that refers to it is committed (ADR 0010 §1). A crash can leave an unreferenced blob, which pruning removes; it can never leave a row without its blob.
+
+## 6. Applying a plan
+
+1. Take the state lock (it is held for the whole run). If `needs_repair` is set, refuse with that state's message.
+2. **Drift check** (section 8). If drift is found, record it first.
+3. **Build the plan** from current state to the target snapshot; compute `plan_hash` (SHA-256 of the canonical step list). The UI or CLI shows it; the apply request must carry the same hash (ADR 0007).
+4. **Pre-checks:** the hash matches; nothing changed since the plan was built (re-read every `before`); enough free disk for the temp files plus a margin.
+5. **Write the journal:** every blob the plan needs is already in the store; insert the `journal` row (`pending`) and all `journal_steps` (`todo`, with their temp names) in one SQLite transaction.
+6. **Run the steps** in order: CAS check, act, verify, mark `done` (one small SQLite transaction per step).
+7. **Commit:** in one SQLite transaction insert the new generation and its entries, set `active`, set the journal to `committed`. Delete leftover temp files named in the journal.
+
+If a step fails (error or verify mismatch): run the inverses of the `done` steps in reverse order (each CAS-checked, each marked `undone`), then set the journal to `rolled_back`. If an inverse cannot run, the journal becomes `needs_repair` (section 7). The error shown names the failed step in plain words, with the technical detail behind "Show technical details".
+
+## 7. Recovery and "needs repair"
+
+On every start, before anything else, WinRice looks for a journal in `pending` or `needs_repair`:
+- For each `done` step, and for the first `todo` step (it may have been in flight), read the resource:
+  - equals `after`: treat as done;
+  - equals `before`: treat as not done;
+  - anything else: a **conflict** (someone changed it in between).
+- Then roll back everything treated as done, newest first, with CAS inverses; delete the journal's temp files; set `rolled_back`. (Tool transactions that MSI already completed are rolled forward instead; that rule arrives with spec 005.)
+- A conflict, a file still locked after the retry budget, or any inverse that fails sets `needs_repair`. The state stores which steps are pending and why. While it is set, new applies and restores are refused; the UI shows the banner (spec 002 F9) and the CLI `status` shows it. "Try again" re-runs recovery. For a conflict, recovery keeps the user's current content (it is saved to the store first) and the step's inverse is skipped, so nothing the user did is lost; the result is recorded as a drift generation.
+
+The guarantee (ADR 0003 §3): never silently half-applied.
+
+## 8. Drift
+
+Drift is any managed resource whose current state differs from the active generation's snapshot.
+- Checked when WinRice starts, when a plan is built, and before a rollback.
+- Recorded as a `drift` generation holding the current content (saved into the store), then it becomes active. Consecutive drift generations are merged into one. Drift generations don't count toward retention (ADR 0003 §5).
+- The UI shows the "manual changes found" notice (spec 002 F8); it never blocks.
+- Resources excluded from drift tracking by a later spec (the YASB-managed wallpaper, ADR 0003 §8) are listed per generation entry with a `tracked = false` flag.
+
+## 9. Safety limits in M1
+
+- **Allowed roots.** The engine only touches paths under the known folders a resource kind allows (for YASB later: its config folder; for packs: `<state>`), plus `HKCU`. Anything else is refused before planning. In tests and in the M1 CLI the roots are a temp directory and `HKCU\Software\WinRice-Test`, never the real profile.
+- **No HKLM, no admin.** Machine-wide changes only come through the elevated tool transaction of spec 005.
+- **Sizes.** A single managed file is capped (16 MB in M1; spec 001 sets pack limits); the store refuses a blob over the cap.
+
+## 10. Retention and pruning
+
+- Kept: the baseline generations, the active and previous generations, the newest N `apply`/`restore`/`remove` generations (N = 30 by default, Settings), and every drift generation between kept ones.
+- Pruning runs after a commit and from Settings ("Clean up old points"): delete generations outside the kept set, then delete every blob not referenced by a kept generation, an unfinished journal, or the app ledger (reachability, ADR 0003 §5).
+- Settings shows the space used in total and per restore point.
+
+## 11. Developer CLI in M1
+
+`winrice --state-dir <dir> --root <dir> <command>` (both required in M1; the CLI refuses the real profile):
+- `plan <desired.json>`: reads a desired-state file (a list of resource keys with file paths or registry values), prints the plan and its id and hash.
+- `apply <plan id> --hash <hash>`
+- `rollback <seq>`: builds and prints the plan to generation `seq`; applies it with `--hash`.
+- `status`: active generation, drift, `needs_repair` details.
+- `history`: generations, newest first.
+- `doctor`: checks the store (every referenced blob exists and matches its hash) and the schema version.
+- `--json` on every command for scripts and agents. A test-only build flag adds `--crash-after <n>`, which aborts after the n-th system call so crash recovery can be exercised from the command line.
+
+## 12. Acceptance
+
+- ADR 0009 level 1: every operation kind has tests for apply, inverse, CAS refusal and idempotent replay.
+- ADR 0009 level 2: for each fixture plan, a crash after every system call k, then recovery, leaves the system equal to the before-state, or in `needs_repair` with the pending steps named. Nothing else.
+- ADR 0009 level 3: random sequences of apply, rollback, drift and prune keep the invariants: `seq` strictly increases; the baseline and the active generation are never pruned; every kept generation can be rebuilt from the store alone; consecutive drift generations are merged.
+- ADR 0009 level 5: real-filesystem tests for replace, reparse-point refusal, ACL preservation and retry on a held handle.
+- Sandbox (level 7), once enabled: a CLI scenario that writes files and HKCU values under the test roots, rolls back to the baseline, and produces an empty diff.
+
+## 13. Not decided here
+- Wallpaper, fonts, YASB lifecycle and tool installs (spec 005).
+- How packs become desired states (spec 004 validator and spec 005 adapter).
+- Exact retry and timing numbers are tuned from measurements; the ones above are starting values.
