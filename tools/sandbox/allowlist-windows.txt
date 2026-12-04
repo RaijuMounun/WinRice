@@ -1,3 +1,8 @@
 # Windows' own noise inside Windows Sandbox. Keep each pattern as narrow as possible
 # and say why; anything WinRice causes must not be hidden here.
 # Filled from real no-op runs (milestone M0), not guessed.
+
+# The user registry hive's transaction logs: Windows writes them whenever HKCU changes
+# (seen as ntuser.dat.LOG2 in the no-op run of 2026-12-04). Registry changes themselves
+# are still diffed value by value, so this hides nothing WinRice does.
+^F	C:\\Users\\[^\\]+\\ntuser\.dat\.LOG[12]

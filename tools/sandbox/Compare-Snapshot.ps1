@@ -22,10 +22,14 @@ $unexpected = foreach ($d in $diff) {
     if (-not ($patterns | Where-Object { $d.InputObject -match $_ })) { $line }
 }
 
-if ($Report) { $unexpected | Set-Content -LiteralPath $Report -Encoding utf8 }
+if ($Report) {
+    # Always write the report, so an empty file means "clean", not "never ran".
+    Set-Content -LiteralPath $Report -Value @($unexpected) -Encoding utf8
+}
 if ($unexpected) {
     Write-Host "RESIDUE: $(@($unexpected).Count) unexpected differences" -ForegroundColor Red
     $unexpected | Select-Object -First 50 | ForEach-Object { Write-Host $_ }
     exit 1
 }
 Write-Host "CLEAN: no unexpected differences ($(@($diff).Count) allowed)" -ForegroundColor Green
+exit 0

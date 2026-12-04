@@ -4,7 +4,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## Where things stand (updated 2026-12-04)
 
-- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; Sandbox spikes wait for Windows Sandbox to be enabled. Each feature still gets an approved spec before code.
+- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; Windows Sandbox enabled and the no-op baseline is clean; the YASB MSI and standard-user UAC spikes are next in the Sandbox, Mica with the running app. Each feature still gets an approved spec before code.
 - **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (approved). Index: `docs/adr/README.md`.
 - **Review:** the pre-production review (`docs/reviews/2026-12-04-preproduction-review.md`) was applied to all documents; finding-by-finding resolution in `docs/reviews/2026-12-04-review-resolution.md`.
 - **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
@@ -20,6 +20,10 @@ Project decisions, newest first. Read this first in every new conversation and a
 5. (Done: the review's open product choices and vision v0.2 confirmed, 2026-12-04.)
 7. **Monetization (open, raised by the user 2026-12-04).** WinRice stays open source; the user needs to start earning (not necessarily from WinRice). Options discussed, nothing decided: sponsorships from the first public preview (GitHub Sponsors or similar; which payment services work for a developer in Turkey must be researched first, e.g. PayPal does not operate in Turkey); a paid build in the Microsoft Store with the same open code (the Krita model; also avoids SmartScreen, but Tauri has no MSIX output, ADR 0008); later, paid extras that don't touch safety or core features (for example creator tools or setup sync); a theme marketplace is too heavy for now. Realistic view: WinRice is most valuable as a portfolio project; faster income likely comes from freelance or internship work using the same skills.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-04: Sandbox baseline clean; harness waits for logon to settle
+- The user enabled AMD-V in the firmware and the Windows Sandbox feature. No-op runs (`docs/research/2026-12-04-m0-spikes.md` §6): 101 differences when the first snapshot is taken at logon, 1 after a 120-second wait, 0 with one allowlist line (the HKCU hive's transaction log).
+- Rule: the harness waits for logon noise instead of allowlisting it; nothing broad goes into `allowlist-windows.txt`, and the taskbar values YASB touches (`StuckRects3`, `Streams\Desktop`) stay diffed.
 
 ## 2026-12-04: Last-resort way out of "needs repair" (approved)
 - After three failed retries the banner suggests a restart; then "Keep things as they are" saves the current state (half-finished parts included) as a drift generation, lifts the block and changes nothing on disk. Spec 003 §7 (journal gets `retries` and `resolution`; CLI `resolve --retry | --keep-as-is`), spec 002 F9. Closes the open item below.
