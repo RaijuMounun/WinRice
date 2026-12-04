@@ -1,6 +1,6 @@
 # Spec 003: Engine and state format (milestone M1)
 
-Status: draft, 2026-12-04. Waiting for the user's approval.
+Status: approved by the user, 2026-12-04.
 Inputs: ADR 0003 (transactions and generations), ADR 0009 (structure and testing), ADR 0010 (SQLite, logging), `docs/milestones.md` M1.
 
 ## 1. Goal and scope
