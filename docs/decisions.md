@@ -22,6 +22,11 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **Windows Sandbox won't start (raised 2026-12-07; priority: high, but not now).** It fails with 0x80070490 ("element not found"); no reboot was pending. The user set it aside for later. Try a restart first; if that doesn't help, re-enable the Windows Sandbox feature. It blocks three things: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty Sandbox diff). So it must be solved before M1 can close, not before M1 work continues.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-07: M0 spike 5 answered; YAML parser is now libyaml-safer (ADR 0010 amended)
+- `saphyr-parser` refused 67 of YASB's 73 gallery configs: Nerd Font icons written as surrogate-pair escapes, and flow lists closed at the key's indentation. `libyaml-safer` reads all 73 once surrogate pairs are decoded, with values identical to PyYAML. The user approved the change.
+- Surrogate pairs are decoded in a small patch to `libyaml-safer`'s escape decoder, offered upstream. The tree builder caps depth and refuses duplicate keys. `cssparser` stays: it tokenizes all 73 stylesheets. Details: `docs/research/2026-12-04-m0-spikes.md` §5.
+- Reddit: the user doesn't want to paste threads by hand and wants the web researcher to reach Reddit. That is an AI-setup question for ai-playbook's decision log.
+
 ## 2026-12-07: YASB 2 first, the public preview's framing, back to M0
 The user decided:
 - **YASB 2 first, YASB 3 later.** YASB 3 is unlikely to be stable before WinRice's first public preview, so v1 targets YASB 2 (`config.yaml`, `styles.css`) as specified. YASB 3 support (QML themes, which can run JavaScript, so a new validator design) is added once YASB 3 is stable; until then the tool adapter must stay separate from the engine so YASB 3 is an addition, not a rewrite. Migrating a user's setup from YASB 2 to 3 is a possible later feature.
