@@ -12,7 +12,7 @@
 //! not counted: sleeping only advances the fake time.
 
 use super::{Clock, Fs, HkcuKey, Node, RegValue, Registry, SysError, SysResult};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
@@ -83,6 +83,8 @@ struct State {
     /// Set while a call runs whose injected fault is
     /// [`SysError::ReplaceIncomplete`]: `replace` then does half its work.
     incomplete: bool,
+    /// Folded paths of files with the read-only attribute.
+    read_only: BTreeSet<String>,
 }
 
 /// See the module documentation.
@@ -132,6 +134,7 @@ impl FakeSystem {
                 now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
                 slept: Duration::ZERO,
                 incomplete: false,
+                read_only: BTreeSet::new(),
             }),
         }
     }
@@ -163,6 +166,18 @@ impl FakeSystem {
     /// Puts a file (its parent must have been added).
     pub fn put_file(&self, path: impl AsRef<Path>, data: &[u8]) {
         self.put(path.as_ref(), FakeNode::File(data.to_vec()));
+    }
+
+    /// Sets or clears the read-only attribute of a file. Like Windows, a
+    /// read-only file can't be replaced or deleted (AccessDenied).
+    pub fn set_read_only(&self, path: impl AsRef<Path>, read_only: bool) {
+        let p = fold_path(path.as_ref());
+        let mut s = self.lock();
+        if read_only {
+            s.read_only.insert(p);
+        } else {
+            s.read_only.remove(&p);
+        }
     }
 
     /// Puts a symbolic link or junction.
@@ -410,6 +425,9 @@ impl Fs for FakeSystem {
                     s.files.insert(t.clone(), (written, node));
                     return Ok(());
                 }
+                Some(FakeNode::File(_)) if s.read_only.contains(&t) => {
+                    return Err(SysError::AccessDenied);
+                }
                 Some(FakeNode::File(_)) => {}
                 Some(FakeNode::Dir) => return Err(SysError::AccessDenied),
                 Some(FakeNode::Link) => return Err(SysError::LinkRefused),
@@ -433,6 +451,7 @@ impl Fs for FakeSystem {
         let p = fold_path(path);
         self.call("remove_file", &p, true, |s| match s.node(&p) {
             None => Err(SysError::NotFound),
+            Some(FakeNode::File(_)) if s.read_only.contains(&p) => Err(SysError::AccessDenied),
             Some(FakeNode::File(_)) => {
                 s.files.remove(&p);
                 Ok(())
