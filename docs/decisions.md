@@ -22,6 +22,17 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **Windows Sandbox won't start (raised 2026-12-07; priority: high, but not now).** It fails with 0x80070490 ("element not found"); no reboot was pending. The user set it aside for later. Try a restart first; if that doesn't help, re-enable the Windows Sandbox feature. It blocks three things: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty Sandbox diff). So it must be solved before M1 can close, not before M1 work continues.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-07: Demand and competitor research (findings; decisions pending)
+Report: `docs/research/2026-12-07-demand-and-competitors.md` (one web-research agent; Reddit was unreachable, so subreddit data is missing). Two claims were checked by hand before writing this.
+- **Demand:** high for the hobby (YASB about 5.9k stars, 53 contributors, about 957 Discord members; Seelen UI 18.8k stars; Rainmeter about 94M release downloads). Demand for a safe manager is plausible but unproven: users report themes they can't uninstall and failing theme installs, but no one explicitly asks for a manager with rollback. Confidence medium-low.
+- **YASB 3 (verified: QML files on `main`, YASB 2 moved to a `v2` branch with critical fixes only):** a Qt Quick rewrite announced 2026-12-01 (discussion #1273). Bar, widgets, themes and layouts become QML files, and YASB 3 can't read a YASB 2 `config.yaml`. No stable release yet. Spec 001 and ADR 0004 are built on YASB 2's `config.yaml` and `styles.css`, and QML can run JavaScript, so the command-stripping validator of spec 001 does not carry over as is. This is the largest strategic risk, and also an opportunity: backing up and migrating across the 2-to-3 jump is a concrete need.
+- **Competitors:**
+  - `riceverse-apps/winrice` (verified): the same name, stack (Tauri 2, Rust) and promise ("every change backed up and reversible"); 0 stars; created 2026-10-23, last push 2026-11-07.
+  - `ayokiru/winrice` (verified): a Rust CLI with rollback for the Windows look; 0 stars; last push 2026-11-06.
+  - OttoRice is dead (last push 2026-08-25).
+  - Nobody has validated the idea yet.
+- **Open, for the user to decide (not blocking M1, which is tool-neutral):** (a) target YASB 2, YASB 3, or both, and when to revise spec 001/ADR 0004; (b) keep the name WinRice or rename before the first public preview; (c) when to show the idea to the YASB community (Discord, discussions) for early feedback.
+
 ## 2026-12-07: Code review of M0/M1 and its fixes
 - **How:** the built-in `code-review` at high effort (four angles, one pass, no separate verify pass) over `winrice-core`, the Sandbox harness and CI; ten findings. The user chose not to run the billed cloud `/code-review ultra`, and asked that each finding be verified while fixing it, one at a time, because that gives better fixes than one big change.
 - **Fixed, each verified first (commits 4a357c3 … 19f9072):**
