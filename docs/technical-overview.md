@@ -1,6 +1,6 @@
 # WinRice: technical overview
 
-Status on 2026-12-06. What is done, and what is left. The details live in the linked documents; this page is the map.
+Status on 2026-12-06. What is done, and what is left. The details live in the linked documents; this page is the map. Turkish version: [technical-overview.tr.md](technical-overview.tr.md). The two are kept in step.
 
 ## What WinRice is
 
@@ -91,16 +91,26 @@ This makes the key test possible: run a theme change, crash it at every single s
 - **Links are never followed.** Symbolic links and junctions are reported as such and refused, so a theme can't trick WinRice into writing somewhere else.
 - **The registry is handled exactly.** Only HKCU can even be expressed in the code, so other hives are out of reach by construction. Keys are created one level at a time and deleted only when empty, never as a whole tree. Values are stored as raw bytes, so something like `%LOCALAPPDATA%` is kept as written, never expanded.
 
-Test count: 30 tests, all passing. 16 run against the fake system; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+### M1 so far: state database and content store
+
+- **Database:** the schema from the spec.
+  - Tables reject values of the wrong type and invalid states.
+  - Generation numbers are never reused, even after the newest one is deleted.
+  - Every open checks that the database is in its safest write mode, so a committed write survives a power loss.
+  - A database written by a newer WinRice is left untouched.
+- **Content store:**
+  - Each file version is kept once under its SHA-256 name, and every read re-checks the hash, so damaged content is caught.
+  - A file is fully on disk before any database row points to it.
+  - Saving was tested by crashing it at every system call, before and after the call took effect. The result is always a whole file or nothing, and trying again always succeeds.
+
+Test count: 41 tests, all passing. 27 run against the fake system and an in-memory database; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
 ### M1, the rest: the engine itself
 
-- **State on disk:**
-  - The SQLite database, in WAL mode with full sync.
-  - The content store: every blob is written and flushed before any row points to it.
-  - The state lock, which allows a single instance.
+- **Resource states and the plan.** The difference between the current state and a target snapshot becomes ordered steps: folders first, files before the registry values that point to them, and all removals after all writes.
+- **The state lock**, so only one WinRice runs at a time.
 - **The journal and transactions.** Apply, with the plan hash check, the before-checks, then each step's check, action and verify. Rollback undoes completed steps in reverse.
 - **Recovery** on every start. "Needs repair" when something can't be undone, with retry, the restart hint, and "keep things as they are".
 - **Generations and retention.** The baseline, drift detection and merging, keeping 30 restore points, and pruning files that no kept point needs.
@@ -133,3 +143,4 @@ Test count: 30 tests, all passing. 16 run against the fake system; 14 run on the
 
 - **Monetization.** WinRice stays open source. Options were noted but nothing is decided (decision log, Open 7).
 - **Visual direction.** 2–3 alternative designs to compare with the prototype before M5.
+- **Demand and the risks of the approach.** See the decision log entry of 2026-12-06.

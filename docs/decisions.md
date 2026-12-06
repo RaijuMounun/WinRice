@@ -21,6 +21,30 @@ Project decisions, newest first. Read this first in every new conversation and a
 7. **Monetization (open, raised by the user 2026-12-04).** WinRice stays open source; the user needs to start earning (not necessarily from WinRice). Options discussed, nothing decided: sponsorships from the first public preview (GitHub Sponsors or similar; which payment services work for a developer in Turkey must be researched first, e.g. PayPal does not operate in Turkey); a paid build in the Microsoft Store with the same open code (the Krita model; also avoids SmartScreen, but Tauri has no MSIX output, ADR 0008); later, paid extras that don't touch safety or core features (for example creator tools or setup sync); a theme marketplace is too heavy for now. Realistic view: WinRice is most valuable as a portfolio project; faster income likely comes from freelance or internship work using the same skills.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-06: Demand and the risks of the approach (discussed, nothing changed yet)
+The user asked whether people will want WinRice, why nobody built it before, why tools like YASB use config files, and whether our approach has a weak spot. My answer, without new research:
+- **Why config files:** these tools are built by power users for power users. Text config costs the author nothing to build, and it can be shared, versioned and diffed (the Linux dotfiles culture). A GUI is a second product to maintain.
+- **Why nobody built it:**
+  - Windows ricing is a small, fragmented niche: each tool has its own format and changes often.
+  - Safe rollback is hard and invisible work.
+  - There is no money in it.
+  - The enthusiasts who rice today are the people least bothered by editing files.
+  - Linux theme suites (HyDE, end-4, ML4W) show the difficulty: their uninstall is best effort.
+  - Attempts exist: OttoRice (2026, inactive) and YASB Themes Manager (one tool only). Rainmeter's one-click skin installer (`.rmskin`) shows that packaging customization raises adoption on Windows.
+- **Demand is unproven.** WinRice's audience is people who want the look without the tinkering. That audience is larger than today's ricers but harder to reach, and the safety value is invisible until something breaks.
+- **Risks of the approach, and how the design already answers them:**
+  1. YASB changes its config format, or adds its own theme manager. The YASB version is pinned (ADR 0004); the adapter is per tool and per version; the gallery import (M7) is a large regression set.
+  2. Stripping commands breaks themes whose buttons launch apps: they look right but some widgets do nothing. The consent path ("install with commands") exists for this; how often it happens is measured in M7.
+  3. The canonical YAML/CSS output drops comments and formatting. That's acceptable for installed copies; the pack itself stays untouched in the store.
+  4. Single-tool dependency. Slots and adapters are tool-agnostic; v1 ships YASB only.
+  5. Windows shell changes (taskbar, 24H2+). These are covered by the Sandbox end-to-end runs per release.
+  6. Maintainer time. Scope is kept tight; v1 is YASB, wallpaper and fonts.
+- **Proposed (needs the user's go-ahead, uses research quota):**
+  - A demand check: signals such as YASB's growth, r/desktops and r/unixporn Windows posts, Rainmeter's numbers, and what people ask for in the YASB issues and Discord.
+  - Re-create the lost competitor research file in the same run.
+  - Then test the idea early by showing the prototype in the YASB community, before M5 rather than at the M6 preview.
+- **Gap found:** `docs/research/2026-12-02-competitors.md`, referenced above and in `vision.md`, was never committed and is lost; only its summary in this log and the vision survives.
+
 ## 2026-12-06: State database schema v1 and the blob store
 - `engine::db`: schema v1 as in spec 003 §5.1, with three clarifications written into the spec: the journal carries the kind and label of the generation it will create (`gen_*`), journal steps carry a `reason` for "needs repair", and `seq`/`txn` use `AUTOINCREMENT` so numbers are never reused. All tables `STRICT` with `CHECK` constraints; WAL and `synchronous=FULL` verified at open; a newer schema is refused and never modified.
 - `engine::store`: blobs at `<state>\store\<2 hex>\<64 hex>`, written to `<hash>.tmp`, flushed, renamed; reads re-check the hash; 16 MB cap; `scan` lists blobs and stray files for pruning. A test crashes a put at every system call, before and after its effect, and checks the blob is whole or absent and a retry always succeeds.

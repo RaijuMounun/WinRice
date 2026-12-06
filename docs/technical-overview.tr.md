@@ -1,0 +1,160 @@
+# WinRice: teknik genel bakış
+
+Durum: 6 Aralık 2026. Neler yapıldı, neler kaldı. Ayrıntılar bağlantı verilen belgelerde; bu sayfa bir harita. İngilizce sürümü: [technical-overview.md](technical-overview.md). İkisi birlikte güncel tutulur.
+
+## WinRice nedir
+
+WinRice, Windows'u özelleştirme ("ricing") araçlarını, ilk olarak YASB'ı, git deposu olarak paylaşılan tema paketlerinden kurar ve temalar. Temel söz şu: bir temayı uygulamak, değiştirmek ya da kaldırmak kurulumunu asla bozmaz ve geride iz bırakmaz. Her değişiklik geri alınabilir, "WinRice'tan önce" haline kadar.
+
+Konumlandırma: "Windows'u senin yap, güvenle". WinRice davranış olarak bir Windows uygulaması gibidir (diyaloglar, izinler, kaldırma), ama kendi görünümü vardır. Vurgu rengi etkin temayı takip eder.
+
+## Bir sayfada nasıl çalışır
+
+1. **Tema paketi**, bir manifest ve bir ya da daha fazla parçanın dosyalarını (bar ayarı, stiller, duvar kâğıdı, fontlar) içeren bir git deposudur. Biçimi spec 001 tanımlar.
+2. **Doğrulayıcı** paketi okur ve neyin kurulabileceğine karar verir. YASB ayarları komut çalıştırabilir. Bu yüzden komut çalıştıran widget'lar, kullanıcı yerel bir diyalogda açıkça onay vermedikçe çıkarılır. WinRice paketin ham dosyalarını asla kurmaz; YAML ve CSS'in kendi temiz kopyasını yazar. Bu, bir komutu denetleyiciden saklamaya yönelik hileleri engeller.
+3. **Plan** hesaplanır: adımların tam listesi (şu dosyayı yaz, şu kayıt defteri değerini ayarla, şu klasörü oluştur). Kullanıcı bunu bir şey olmadan önce görür. Uygulama isteği planın hash'ini taşımak zorundadır; böylece çalışan şey tam olarak gösterilen şeydir.
+4. **İşlem (transaction)** planı çalıştırır:
+   - Her adım önce hedefin hâlâ planın beklediği gibi olup olmadığını kontrol eder. Değilse bu bir çakışmadır.
+   - Sonra işi yapar, sonucu geri okur ve doğrular.
+   - İlk adımdan önce yazılan bir günlük, WinRice'ın bir çökme ya da elektrik kesintisinden sonra işi bitirmesini veya geri almasını sağlar.
+5. **Nesiller**, WinRice'ın yönettiği her şeyin sıra numaralı tam anlık görüntüleridir. Geri almak "sistemi N numaralı nesille eşleştir" demektir ve bu da yeni bir nesil olur; geçmiş yalnızca büyür. Nesil 0 "WinRice'tan önce"dir.
+6. **Depo**, WinRice'ın yazdığı ya da yerine koyduğu her dosya sürümünü SHA-256 hash'iyle adlandırarak bir kez saklar. Bu sayede her geri dönüş noktası internetsiz yeniden kurulabilir.
+7. **Sapma (drift).** Kullanıcı yönetilen bir dosyayı elle değiştirirse WinRice bunu fark eder, o sürümü "elle değişiklik" noktası olarak kaydeder ve asla sessizce üzerine yazmaz.
+
+## Yapılanlar
+
+### Ön üretim: koddan önce yazılan tasarım
+
+- **Vizyon ve kapsam** (`docs/vision.md`):
+  - v1, YASB'ı, duvar kâğıdını ve fontları kapsar.
+  - Sonraya bırakılan fikirler not edildi: kısayollar için oyun modu, bir MCP sunucusu, daha fazla araç.
+- **Spec 001, tema paketi biçimi.**
+  - Manifest, parçalar ve varyantlar.
+  - Altı doğrulama katmanı.
+  - Komut kuralları: hangi YASB anahtarlarının program çalıştırabildiği ve onlara ne olduğu.
+  - Kalıntı sözleşmesi: her işlemin geride neyi bırakabileceği ve neyi temizlemek zorunda olduğu.
+- **Spec 002, kullanıcı akışları.** Her ekran akışı, F1'den F12'ye: keşfet, kurulum planı ve onay, uygulama, geri al, geçmiş, ayarlar, güncelleme akışı, kaldırma ve "onarım gerekiyor". Görsel yön de bu spec'te.
+- **Spec 003, motor ve durum biçimi.**
+  - Kaynaklar, adım türleri, SQLite tabloları, uygulama, kurtarma, sapma, saklama süresi ve geliştirici CLI'ı.
+  - "Onarım gerekiyor" için son çare bir çıkış yolu: önce yeniden başlat, sonra "her şeyi şu anki haliyle bırak". Bu seçenek mevcut durumu bir elle değişiklik noktası olarak kaydeder ve hiçbir şey silmeden engeli kaldırır.
+- **On mimari karar kaydı (ADR)** (`docs/adr/`):
+
+  | ADR | Karar |
+  | :- | :- |
+  | 0001 | Tauri 2 (Rust arka uç, sistem WebView'i). |
+  | 0002 | Arayüz için Svelte 5. |
+  | 0003 | İşlemler, nesiller, içerik deposu, sapma ve dosya değiştirme kuralları. |
+  | 0004 | YASB, sürümü ve sağlama toplamı sabitlenmiş resmi MSI'ından kurulur. |
+  | 0005 | Paketler, tam commit hash'iyle GitHub arşivi olarak indirilir. |
+  | 0006 | Performans bütçesi (soğuk başlangıç, doğrulama süresi). |
+  | 0007 | Güven sınırı: arayüz asla yol ya da komut göndermez, sadece arka ucun tuttuğu planlara referans verir; WebView kilitlidir. |
+  | 0008 | Dağıtım: kullanıcı başına kurulum, SignPath Foundation ile imzalama, imzalı çevrimdışı güncellemeler. Kaldırırken sorar: "WinRice'tan önceye dön ve her şeyi sil" (varsayılan) ya da "yeniden kurulum için sakla". |
+  | 0009 | Kod düzeni ve sekiz test seviyesi. |
+  | 0010 | Durum için SQLite; anchor ve tag'leri reddeden sıkı bir YAML ayrıştırıcı; gerçek bir CSS tokenizer; üretilen IPC tipleri; yalnızca yerel loglar. |
+- **İncelemeler.** Tüm spec ve ADR'lerin baştan incelenmesi boşlukları ve çelişkileri buldu; her bulgu çözüldü ve kaydedildi (`docs/reviews/`). İkinci bir tarama, konuşulup yazılmamış fikirleri kurtardı.
+- **Politika:**
+  - Lisans: MIT OR Apache-2.0.
+  - Telemetri yok, sadece yerel loglar ve bir "tanı bilgisini kopyala" düğmesi.
+  - Geliştirici CLI'ı v1'de var; MCP sunucusu sonra gelecek.
+- **Tıklanabilir prototip** (bir Claude tasarım tuvali). Çalışma yönü bu, ama son görünüm değil. Görünümü değiştirmek kolay olsun diye arayüz tasarım token'ları ve birkaç kendi bileşenimizle kurulacak; yeni bir tasarım baştan yazım demek olmayacak.
+
+### M0: temiz başlangıç
+
+- **Yeni proje iskeleti:**
+  - Tüm mantık tek bir `winrice-core` kütüphanesinde: motor, paketler, indirme ve sistem erişimi.
+  - `winrice-cli` geliştirici aracı.
+  - Tauri uygulaması ince bir kabuk.
+  - Eski iskelet tamamen silindi.
+- **Her push'ta Windows üzerinde CI'ın denetlediği korkuluklar:**
+  - Biçimlendirme ve lint'ler; `unsafe` kod tek bir modülde serbest.
+  - Testler.
+  - Bağımlılıkların lisans ve güvenlik açığı kontrolü.
+  - Sadece Svelte 5 sözdizimi.
+  - Arayüzde dile duyarsız büyük/küçük harf çevirisi yasak. Türkçe için önemli: "i" harfi "İ" olur.
+  - Sabitlenmiş derleyici sürümü ve sabitlenmiş CI eylemleri.
+- **Windows Sandbox test düzeneği** (`tools/sandbox/`):
+  - Kullanıcı profilinin ve HKCU'nun anlık görüntüsünü alır, bir senaryo çalıştırır, tekrar görüntü alır ve izin listesinde olmayan her farkı raporlar. "Geride iz bırakmaz" iddiası böyle kanıtlanıyor.
+  - İlk çalıştırmaların bulguları:
+    - Windows, oturum açıldıktan sonraki ilk dakikada kendi kendine yaklaşık 100 şey değiştiriyor. Bunların arasında YASB'ın da dokunduğu görev çubuğu boyut değerleri var.
+    - Bu gürültüyü izin listesine gizlemek yerine düzenek artık ilk görüntüden önce iki dakika bekliyor.
+    - Boş bir senaryo artık sıfır fark üretiyor. İzin listesinde tek bir dar girdi var: kayıt defteri dosyasının kendi günlüğü.
+- **GitHub indirme denemesi:** GitHub'ın indirme sunucusundan tam commit hash'iyle arşiv indirmek API limitine sayılmıyor. API'nin kendi arşiv adresi sayılıyor.
+
+### M1'de şimdiye kadar
+
+#### Sistem katmanı
+
+Tüm sistem erişimi üç küçük arayüzden geçiyor: dosyalar, HKCU kayıt defteri ve saat. Motor Windows'u asla doğrudan çağırmıyor. Bu, her şeyin iki uygulamasını mümkün kılıyor.
+
+**Testler için sahte sistem.** Bellekte çalışan bir Windows. Şunları yapabiliyor:
+- her sistem çağrısını sayar;
+- herhangi bir çağrıda, o çağrı etkisini göstermeden önce ya da gösterdikten sonra "çökebilir";
+- tek bir dosya ya da kayıt defteri anahtarını "kullanımda", "erişim reddedildi" gibi hatalarla birkaç kez ya da kalıcı olarak başarısız yapabilir;
+- tüm durumunu önce ve sonra karşılaştırabilir.
+
+Bu, asıl önemli testi mümkün kılıyor: bir tema değişikliğini çalıştır, sırayla her adımda çökert, yeniden başlat ve sistemin ya tam önceki ya da tam sonraki halde olduğunu kontrol et. Yarım kalmış bir hal asla kabul edilmiyor.
+
+**Windows üzerinde gerçek sistem.** Gerçek disk üzerindeki testlerin bulup düzelttikleri:
+- **Dosyalar güvenle yazılıyor.** Yeni içerik hedefin yanındaki geçici bir dosyaya yazılıyor, diske zorlanıyor ve tek adımda hedefin yerini alıyor. Bir çökme ya eski dosyayı ya yenisini bırakır, asla karışımını değil.
+- **Antivirüs kilitleri bekleniyor, izin hatasıyla karıştırılmıyor.** Başka bir program (antivirüs, arama dizinleyici) bir dosyayı açık tuttuğunda Windows "dosya kullanımda" yerine "erişim reddedildi" diyor. WinRice artık hangisinin gerçek olduğunu kontrol ediyor. Kilit ise giderek uzayan aralarla 10 saniyeye kadar tekrar deniyor; gerçek bir izin sorunu ise hemen duruyor.
+- **Salt okunur dosyalara saygı gösteriliyor.** Rust'ın standart silme fonksiyonu Windows'ta salt okunur dosyaları sessizce siliyor. WinRice bunları, üzerine yazmayı reddettiği gibi silmeyi de reddediyor: bir dosyayı salt okunur yapan kullanıcı onu korumak istemiştir.
+- **Dosya izinleri ve özellikleri korunuyor.** Bir dosyayı sadece yenisini yerine taşıyarak değiştirmek, eski dosyanın izin girdilerini siliyor (ölçüldü). WinRice bunun yerine Windows'un "dosya değiştir" işlemini kullanıyor; izinler ve özellikler (örneğin "gizli") yeni içeriğe aktarılıyor.
+- **Linkler asla takip edilmiyor.** Sembolik linkler ve junction'lar böyle tanınıyor ve reddediliyor; bir tema WinRice'ı kandırıp başka bir yere yazdıramaz.
+- **Kayıt defteri tam olarak işleniyor:**
+  - Kodda sadece HKCU ifade edilebiliyor; diğer kovanlar yapı gereği erişilemez.
+  - Anahtarlar her seferinde tek seviye oluşturuluyor ve sadece boşken siliniyor, asla bütün ağaç halinde değil.
+  - Değerler ham bayt olarak saklanıyor; `%LOCALAPPDATA%` gibi bir ifade yazıldığı gibi kalıyor, asla açılmıyor.
+
+#### Durum veritabanı ve içerik deposu
+
+- **Veritabanı:** spec'teki şema yazıldı.
+  - Tablolar yanlış tipte veriyi ve geçersiz değerleri reddediyor.
+  - Nesil numaraları en yenisi silinse bile asla tekrar kullanılmıyor.
+  - Veritabanı her açılışta en güvenli yazma kipinde mi diye kontrol ediliyor; bu kip, onaylanmış bir yazmanın elektrik kesintisinden sağ çıkmasını sağlıyor.
+  - Daha yeni bir WinRice sürümünün yazdığı veritabanına eski sürüm dokunmuyor.
+- **İçerik deposu:**
+  - Her dosya sürümü SHA-256 adıyla bir kez saklanıyor; okunurken hash tekrar kontrol ediliyor, böylece bozulmuş içerik yakalanıyor.
+  - Bir veritabanı satırı bir dosyaya işaret etmeden önce o dosya diske tam olarak yazılmış oluyor.
+  - Kaydetme işlemi her sistem çağrısında, etkiden önce ve sonra çökertilerek test edildi. Sonuç ya tam bir dosya ya da hiçbir şey; tekrar denemek her zaman başarılı oluyor.
+
+Test sayısı: 41 test, hepsi geçiyor. 27'si sahte sistem ve bellekteki veritabanıyla, 14'ü gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+
+## Yapılacaklar
+
+### M1'in geri kalanı: motorun kendisi
+
+- **Kaynak durumları ve plan.** Mevcut durum ile hedef anlık görüntü arasındaki fark, sıralı adımlara dönüşecek: önce klasörler, kayıt defteri değerlerinden önce dosyalar, tüm yazmalardan sonra silmeler.
+- **Durum kilidi:** tek bir WinRice çalışabilsin diye.
+- **Günlük ve işlemler.** Plan hash'i kontrolü, ön kontroller, ardından her adımın kontrolü, işi ve doğrulaması. Geri almada tamamlanan adımlar ters sırayla geri alınıyor.
+- **Kurtarma**, her başlangıçta. Geri alınamayan bir şey olursa "onarım gerekiyor" durumu: tekrar deneme, yeniden başlatma önerisi ve "her şeyi şu anki haliyle bırak".
+- **Nesiller ve saklama.** Başlangıç durumu (baseline), sapma tespiti ve birleştirme, 30 geri dönüş noktasının saklanması ve hiçbir noktanın ihtiyaç duymadığı dosyaların temizlenmesi.
+- **Geliştirici CLI'ı:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor`, `resolve`; hepsi JSON çıktılı.
+- **Testler:**
+  - her örnek plan için her sistem çağrısında çökme;
+  - değişmezleri korumak zorunda olan rastgele uygula / geri al / sapma / temizle dizileri;
+  - Sandbox'ta yazıp geri alan ve sıfır fark gösteren bir çalıştırma.
+
+### M0'da hâlâ açık olanlar (motoru değil, sonraki aşamaları besliyor)
+
+- **YASB MSI davranışı:** kurma, yükseltme, düşürme, kaldırma ve geride kalanlar. Sandbox'ta çalışacak; YASB'ı orada indirmek için kullanıcının onayı gerekiyor.
+- **Standart (yönetici olmayan) bir kullanıcı için Windows izin istemi**, Sandbox'ta.
+- **Tauri'de Mica ve Acrylic pencere efektleri**, uygulama penceresi olunca.
+- **OneDrive yer tutucuları.** Bunlar açılana kadar sadece bulutta duran dosyalar. WinRice birini indiremediğinde "bu dosya sadece OneDrive'da" diyor, ama henüz otomatik test yok. Gerçek OneDrive hesapla oturum açmayı gerektiriyor ve şu an geliştirme bilgisayarında istenmiyor. İleride OneDrive'sız bir yol var: OneDrive'ın kullandığı Windows API'siyle küçük, sadece test amaçlı bir bulut sağlayıcı yazıp Sandbox'ta çalıştırmak.
+
+### Sonraki aşamalar
+
+| Aşama | Hedef |
+| :- | :- |
+| **M2** Paketler ve doğrulayıcı | Herhangi bir paketi okuyup tam olarak neyin kurulacağını söylemek. Her doğrulama kuralı için bir örnek paket. Ayrıştırıcılar fuzz testinden geçiyor. Doğrulama 200 ms'nin altında. |
+| **M3** Uçtan uca YASB | Yerel bir klasörden ilk gerçek tema uygulaması: YASB'ı durdur, yaz, başlat, sağlıklı mı kontrol et, değilse geri al. Ayrıca duvar kâğıdı, fontlar, YASB'ı MSI'ıyla yetki yükselterek kurmak ve komut onayı diyaloğu. |
+| **M4** İndirme ve linkler | GitHub linklerinden paketler, `winrice://` linkleri, plan olarak gösterilen paket güncellemeleri, depo ele geçirme (repo-jacking) kontrolleri. |
+| **M5** Uygulama | Her akış için Svelte arayüzü, Türkçe ve İngilizce, klavye ve ekran okuyucu desteği, 1,5 saniyenin altında soğuk başlangıç ve sahte arka uçla tarayıcı kipi. |
+| **M6** Dağıtım | Kurulum programı, kaldırma sorusu, imzalı güncelleyici, gizlilik bildirimi ve ilk herkese açık önizleme; ardından SignPath imzalama başvurusu. |
+| **M7** YASB galerisinden içe aktarma | YASB'ın kendi galerisindeki temaları getirmek; bunlar aynı zamanda büyük, gerçek dünyadan bir test seti olacak. |
+| **M8** Cila ve v1.0 | Temayı takip eden vurgu rengi, performans ölçümü, imzalı sürüm ve winget. |
+
+### Açık sorular (bir şeyi engellemiyor)
+
+- **Para kazanma.** WinRice açık kaynak kalıyor. Seçenekler not edildi ama hiçbir şeye karar verilmedi (karar günlüğü, Open 7).
+- **Görsel yön.** M5'ten önce prototiple karşılaştırmak için 2–3 alternatif tasarım.
+- **Talep ve yaklaşımın riskleri.** Karar günlüğündeki 2026-12-06 kaydına bakın.
