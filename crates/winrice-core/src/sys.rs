@@ -35,7 +35,7 @@ pub enum Node {
 }
 
 /// File system operations, one system call each (from the engine's view).
-pub trait Fs {
+pub trait Fs: std::fmt::Debug {
     /// What is at `path`.
     fn node(&self, path: &Path) -> SysResult<Node>;
     /// The whole content of a file. Refuses links and directories.
@@ -114,7 +114,7 @@ pub struct RegValue {
 
 /// Registry operations on HKCU, one system call each. `name` is the value
 /// name; the empty string is the key's default value.
-pub trait Registry {
+pub trait Registry: std::fmt::Debug {
     fn key_exists(&self, key: &HkcuKey) -> SysResult<bool>;
     /// Creates one key; its parent must exist and the key must not.
     fn create_key(&self, key: &HkcuKey) -> SysResult<()>;
@@ -127,7 +127,7 @@ pub trait Registry {
 
 /// Time, for retries and log rotation only. Ordering never depends on it
 /// (sequence numbers do that, ADR 0003 §5).
-pub trait Clock {
+pub trait Clock: std::fmt::Debug {
     fn now(&self) -> SystemTime;
     fn sleep(&self, duration: Duration);
 }

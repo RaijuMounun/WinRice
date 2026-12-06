@@ -65,8 +65,9 @@ Rules:
 - `generations(seq PRIMARY KEY, kind, label_key, label_args, created_at, pinned)`: `kind` is `baseline`, `apply`, `restore`, `drift`, `remove`; `seq` is monotonic and never reused; `created_at` is for display only. The label is an i18n key plus arguments, never a sentence, so history shows in the user's language.
 - `generation_entries(seq, resource_key, state)`: the full snapshot; `state` is the serialized resource state (section 3.2).
 - `active(id = 1, seq)`: the generation the system should match.
-- `journal(txn PRIMARY KEY, target_seq, plan_hash, status, started_at, retries, resolution)`: `status` is `pending`, `committed`, `rolled_back`, `needs_repair`; `retries` counts failed recovery runs (the UI uses it for the restart hint); `resolution` is null or `keep_as_is` (section 7).
-- `journal_steps(txn, idx, kind, resource_key, before, after, temp_name, status)`: `status` is `todo`, `done`, `undone`.
+- `journal(txn PRIMARY KEY, target_seq, gen_kind, gen_label_key, gen_label_args, plan_hash, status, started_at, retries, resolution)`: `target_seq` is the generation being restored (null for an apply, whose target isn't a generation yet); `gen_*` describe the generation the commit will create, so recovery and commit never need the original request; `status` is `pending`, `committed`, `rolled_back`, `needs_repair`; `retries` counts failed recovery runs (the UI uses it for the restart hint); `resolution` is null or `keep_as_is` (section 7).
+- `journal_steps(txn, idx, kind, resource_key, before, after, temp_name, status, reason)`: `status` is `todo`, `done`, `undone`; `reason` says why a step is pending in `needs_repair` (section 7).
+- `generation_entries` also has `tracked` (section 8). `seq` and `txn` use SQLite `AUTOINCREMENT`, so a number is never reused even after the newest row is deleted. All tables are `STRICT`.
 - `blobs(hash PRIMARY KEY, size, added_at)`.
 - `app_ledger(item PRIMARY KEY, kind, data)`: WinRice's own residue (ADR 0003 §5), outside generations.
 - `settings(key, value)`: retention (default 30) and other preferences.
