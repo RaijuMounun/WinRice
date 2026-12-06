@@ -52,11 +52,10 @@ The user asked whether people will want WinRice, why nobody built it before, why
   4. Single-tool dependency. Slots and adapters are tool-agnostic; v1 ships YASB only.
   5. Windows shell changes (taskbar, 24H2+). These are covered by the Sandbox end-to-end runs per release.
   6. Maintainer time. Scope is kept tight; v1 is YASB, wallpaper and fonts.
-- **Proposed (needs the user's go-ahead, uses research quota):**
-  - A demand check: signals such as YASB's growth, r/desktops and r/unixporn Windows posts, Rainmeter's numbers, and what people ask for in the YASB issues and Discord.
-  - Re-create the lost competitor research file in the same run.
-  - Then test the idea early by showing the prototype in the YASB community, before M5 rather than at the M6 preview.
-- **Gap found:** `docs/research/2026-12-02-competitors.md`, referenced above and in `vision.md`, was never committed and is lost; only its summary in this log and the vision survives.
+- **Proposed, not started:**
+  - A demand check: signals such as YASB's growth, Windows posts on r/desktops and r/unixporn, Rainmeter's numbers, and what people ask for in YASB's issues and Discord.
+  - Testing the idea early by showing the prototype to the YASB community, before M5 rather than at the M6 preview.
+- **Note:** the competitor research file `docs/research/2026-12-02-competitors.md` named above and in `vision.md` was dropped on purpose earlier (user, 2026-12-06: it had been discarded). It is not a gap. Its summary in this log and in the vision is what remains.
 
 ## 2026-12-06: State database schema v1 and the blob store
 - `engine::db`: schema v1 as in spec 003 §5.1, with three clarifications written into the spec: the journal carries the kind and label of the generation it will create (`gen_*`), journal steps carry a `reason` for "needs repair", and `seq`/`txn` use `AUTOINCREMENT` so numbers are never reused. All tables `STRICT` with `CHECK` constraints; WAL and `synchronous=FULL` verified at open; a newer schema is refused and never modified.
