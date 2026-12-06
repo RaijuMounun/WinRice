@@ -103,13 +103,26 @@ This makes the key test possible: run a theme change, crash it at every single s
   - A file is fully on disk before any database row points to it.
   - Saving was tested by crashing it at every system call, before and after the call took effect. The result is always a whole file or nothing, and trying again always succeeds.
 
-Test count: 41 tests, all passing. 27 run against the fake system and an in-memory database; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+### M1 so far: resources and plans
+
+- **Resource keys** name what WinRice manages, for example `file:{RoamingAppData}\yasb\config.yaml` or a registry value under HKCU.
+  - Paths start from a known folder (profile, roaming or local app data, WinRice's state folder), so a moved profile still works.
+  - Keys are checked strictly: no `..`, no reserved Windows names like `CON`, no stream syntax, no hives other than HKCU. A key can't point outside its folder.
+  - Keys compare without regard to case, like Windows.
+- **Plans** are computed from two full snapshots:
+  - Anything not in the target snapshot is not managed and never touched.
+  - The order is computed, never taken from a pack: folders and registry keys parent-first, then files, then registry values that may point to them; all removals come after all writes, children first.
+  - A target that would put a file into a folder it also removes is refused.
+  - Every step has an exact inverse, used for rollback.
+  - The plan's hash covers every step, so even a one-byte change in a file gives a different hash.
+
+Test count: 52 tests, all passing. 38 run against the fake system and an in-memory database; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
 ### M1, the rest: the engine itself
 
-- **Resource states and the plan.** The difference between the current state and a target snapshot becomes ordered steps: folders first, files before the registry values that point to them, and all removals after all writes.
+- **Reading the current state** of every key from the real system, saving file versions into the store.
 - **The state lock**, so only one WinRice runs at a time.
 - **The journal and transactions.** Apply, with the plan hash check, the before-checks, then each step's check, action and verify. Rollback undoes completed steps in reverse.
 - **Recovery** on every start. "Needs repair" when something can't be undone, with retry, the restart hint, and "keep things as they are".

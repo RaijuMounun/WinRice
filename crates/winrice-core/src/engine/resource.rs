@@ -1,0 +1,544 @@
+//! Resources: what the engine manages, and the states they can be in
+//! (spec 003 §3).
+//!
+//! A resource key is stable text such as `file:{RoamingAppData}\yasb\config.yaml`
+//! or `regval:HKCU\Software\X|Name`. Paths start with a known-folder token and
+//! are resolved at run time, so a moved profile folder still works.
+//! Keys compare case-insensitively, like Windows.
+
+use super::hash::Hash;
+use crate::sys::{HkcuKey, RegKind, RegValue};
+use std::cmp::Ordering;
+use std::fmt;
+use std::path::PathBuf;
+
+/// A known folder that every managed path starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Token {
+    Profile,
+    RoamingAppData,
+    LocalAppData,
+    /// WinRice's own state folder (`%LOCALAPPDATA%\<bundle id>`).
+    State,
+}
+
+impl Token {
+    const ALL: [Self; 4] = [
+        Self::Profile,
+        Self::RoamingAppData,
+        Self::LocalAppData,
+        Self::State,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Profile => "Profile",
+            Self::RoamingAppData => "RoamingAppData",
+            Self::LocalAppData => "LocalAppData",
+            Self::State => "State",
+        }
+    }
+}
+
+/// Where each token points on this machine. In tests and in the M1 CLI every
+/// token points into a temp folder (spec 003 §9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roots {
+    pub profile: PathBuf,
+    pub roaming_app_data: PathBuf,
+    pub local_app_data: PathBuf,
+    pub state: PathBuf,
+}
+
+impl Roots {
+    pub fn get(&self, token: Token) -> &PathBuf {
+        match token {
+            Token::Profile => &self.profile,
+            Token::RoamingAppData => &self.roaming_app_data,
+            Token::LocalAppData => &self.local_app_data,
+            Token::State => &self.state,
+        }
+    }
+
+    /// The real path of a managed path. Every part was checked when the
+    /// `VPath` was made, so the result stays under the token's folder.
+    pub fn resolve(&self, path: &VPath) -> PathBuf {
+        let mut p = self.get(path.token).clone();
+        for part in &path.parts {
+            p.push(part);
+        }
+        p
+    }
+}
+
+/// Why a resource key was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid resource key {key:?}: {why}")]
+pub struct KeyError {
+    pub key: String,
+    pub why: &'static str,
+}
+
+fn key_error(key: &str, why: &'static str) -> KeyError {
+    KeyError {
+        key: key.to_owned(),
+        why,
+    }
+}
+
+/// A path under a known folder: `{Token}\part\part`.
+#[derive(Debug, Clone)]
+pub struct VPath {
+    pub token: Token,
+    parts: Vec<String>,
+}
+
+/// Characters Windows refuses in file names, plus `|` and `{}` that the key
+/// syntax uses. Control characters are refused separately.
+const BAD_NAME_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*', '{', '}'];
+
+/// Names that open a device instead of a file on Windows.
+const DEVICE_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
+    "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+    "LPT9",
+];
+
+fn check_name(part: &str) -> Result<(), &'static str> {
+    if part.is_empty() || part == "." || part == ".." {
+        return Err("empty, '.' or '..' path part");
+    }
+    if part
+        .chars()
+        .any(|c| c.is_control() || BAD_NAME_CHARS.contains(&c))
+    {
+        return Err("character not allowed in a file name");
+    }
+    if part.ends_with(['.', ' ']) {
+        return Err("file names can't end with a dot or a space on Windows");
+    }
+    let stem = part.split('.').next().unwrap_or(part).trim_end();
+    if DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem)) {
+        return Err("reserved device name");
+    }
+    Ok(())
+}
+
+impl VPath {
+    /// Parses `{Token}\a\b`. The token alone (no parts) is not a managed path.
+    pub fn parse(s: &str) -> Result<Self, KeyError> {
+        let rest = s
+            .strip_prefix('{')
+            .ok_or_else(|| key_error(s, "path must start with a {Token}"))?;
+        let (name, rest) = rest
+            .split_once('}')
+            .ok_or_else(|| key_error(s, "unclosed {Token}"))?;
+        let token = Token::ALL
+            .into_iter()
+            .find(|t| t.name() == name)
+            .ok_or_else(|| key_error(s, "unknown token"))?;
+        let rest = rest
+            .strip_prefix('\\')
+            .ok_or_else(|| key_error(s, "a path is needed after the token"))?;
+        let parts: Vec<String> = rest.split('\\').map(str::to_owned).collect();
+        for part in &parts {
+            check_name(part).map_err(|why| key_error(s, why))?;
+        }
+        Ok(Self { token, parts })
+    }
+
+    /// The parent path, or `None` when this is directly under the token.
+    pub fn parent(&self) -> Option<Self> {
+        (self.parts.len() > 1).then(|| Self {
+            token: self.token,
+            parts: self.parts[..self.parts.len() - 1].to_vec(),
+        })
+    }
+
+    /// Number of parts below the token.
+    pub fn depth(&self) -> usize {
+        self.parts.len()
+    }
+}
+
+impl fmt::Display for VPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{{{}}}", self.token.name())?;
+        for part in &self.parts {
+            write!(f, "\\{part}")?;
+        }
+        Ok(())
+    }
+}
+
+/// What kind of thing a key names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum KeyKind {
+    Dir,
+    File,
+    RegKey,
+    RegValue,
+}
+
+#[derive(Debug, Clone)]
+enum Target {
+    Dir(VPath),
+    File(VPath),
+    RegKey(HkcuKey),
+    RegValue(HkcuKey, String),
+}
+
+/// A managed resource. Equality and order ignore case, like Windows.
+#[derive(Debug, Clone)]
+pub struct ResourceKey {
+    target: Target,
+    text: String,
+    folded: String,
+}
+
+impl ResourceKey {
+    pub fn parse(s: &str) -> Result<Self, KeyError> {
+        let (prefix, rest) = s
+            .split_once(':')
+            .ok_or_else(|| key_error(s, "missing kind prefix"))?;
+        let target = match prefix {
+            "dir" => Target::Dir(VPath::parse(rest)?),
+            "file" => Target::File(VPath::parse(rest)?),
+            "regkey" => Target::RegKey(parse_hkcu(s, rest)?),
+            "regval" => {
+                let (key, name) = rest
+                    .split_once('|')
+                    .ok_or_else(|| key_error(s, "regval needs key|name"))?;
+                if name.contains(['|', '\0']) {
+                    return Err(key_error(s, "bad value name"));
+                }
+                Target::RegValue(parse_hkcu(s, key)?, name.to_owned())
+            }
+            _ => return Err(key_error(s, "unknown kind")),
+        };
+        Ok(Self::from_target(target))
+    }
+
+    fn from_target(target: Target) -> Self {
+        let text = match &target {
+            Target::Dir(p) => format!("dir:{p}"),
+            Target::File(p) => format!("file:{p}"),
+            Target::RegKey(k) => format!("regkey:{k}"),
+            Target::RegValue(k, n) => format!("regval:{k}|{n}"),
+        };
+        let folded = text.to_uppercase();
+        Self {
+            target,
+            text,
+            folded,
+        }
+    }
+
+    pub fn dir(path: VPath) -> Self {
+        Self::from_target(Target::Dir(path))
+    }
+
+    pub fn file(path: VPath) -> Self {
+        Self::from_target(Target::File(path))
+    }
+
+    pub fn reg_key(key: HkcuKey) -> Self {
+        Self::from_target(Target::RegKey(key))
+    }
+
+    pub fn reg_value(key: HkcuKey, name: &str) -> Self {
+        Self::from_target(Target::RegValue(key, name.to_owned()))
+    }
+
+    pub fn kind(&self) -> KeyKind {
+        match self.target {
+            Target::Dir(_) => KeyKind::Dir,
+            Target::File(_) => KeyKind::File,
+            Target::RegKey(_) => KeyKind::RegKey,
+            Target::RegValue(..) => KeyKind::RegValue,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// The path of a `dir:` or `file:` key.
+    pub fn path(&self) -> Option<&VPath> {
+        match &self.target {
+            Target::Dir(p) | Target::File(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// The registry key of a `regkey:` key, or the key holding a `regval:`.
+    pub fn hkcu_key(&self) -> Option<&HkcuKey> {
+        match &self.target {
+            Target::RegKey(k) | Target::RegValue(k, _) => Some(k),
+            _ => None,
+        }
+    }
+
+    pub fn value_name(&self) -> Option<&str> {
+        match &self.target {
+            Target::RegValue(_, n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// How deep the key is: path parts, or registry key levels. Used to
+    /// create parents first and remove children first.
+    pub fn depth(&self) -> usize {
+        match &self.target {
+            Target::Dir(p) | Target::File(p) => p.depth(),
+            Target::RegKey(k) | Target::RegValue(k, _) => k.as_str().split('\\').count(),
+        }
+    }
+
+    /// Whether `state` makes sense for this kind of key.
+    pub fn accepts(&self, state: &ResourceState) -> bool {
+        matches!(
+            (self.kind(), state),
+            (_, ResourceState::Absent)
+                | (KeyKind::Dir, ResourceState::Dir)
+                | (KeyKind::File, ResourceState::File { .. })
+                | (KeyKind::RegKey, ResourceState::RegKey)
+                | (KeyKind::RegValue, ResourceState::RegValue(_))
+        )
+    }
+}
+
+fn parse_hkcu(whole: &str, s: &str) -> Result<HkcuKey, KeyError> {
+    let rest = s
+        .strip_prefix("HKCU\\")
+        .ok_or_else(|| key_error(whole, "registry keys must be under HKCU\\"))?;
+    if rest.contains(['|', '\0']) {
+        return Err(key_error(whole, "bad registry key"));
+    }
+    HkcuKey::new(rest).map_err(|_| key_error(whole, "bad registry key"))
+}
+
+impl PartialEq for ResourceKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.folded == other.folded
+    }
+}
+
+impl Eq for ResourceKey {}
+
+impl PartialOrd for ResourceKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ResourceKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.folded.cmp(&other.folded)
+    }
+}
+
+impl std::hash::Hash for ResourceKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.folded.hash(state);
+    }
+}
+
+impl fmt::Display for ResourceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// The state of one resource (spec 003 §3.2). File content lives in the
+/// store; registry data is raw and never expanded.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ResourceState {
+    Absent,
+    File { hash: Hash, size: u64 },
+    Dir,
+    RegKey,
+    RegValue(RegValue),
+}
+
+impl ResourceState {
+    /// The text stored in the database.
+    pub fn to_db(&self) -> String {
+        match self {
+            Self::Absent => "absent".into(),
+            Self::Dir => "dir".into(),
+            Self::RegKey => "regkey".into(),
+            Self::File { hash, size } => format!("file:{hash}:{size}"),
+            Self::RegValue(v) => {
+                let mut s = format!("regval:{}:", kind_name(v.kind));
+                for b in &v.data {
+                    s.push_str(&format!("{b:02x}"));
+                }
+                s
+            }
+        }
+    }
+
+    pub fn from_db(s: &str) -> Option<Self> {
+        match s {
+            "absent" => return Some(Self::Absent),
+            "dir" => return Some(Self::Dir),
+            "regkey" => return Some(Self::RegKey),
+            _ => {}
+        }
+        if let Some(rest) = s.strip_prefix("file:") {
+            let (hash, size) = rest.split_once(':')?;
+            return Some(Self::File {
+                hash: Hash::parse(hash)?,
+                size: size.parse().ok()?,
+            });
+        }
+        let rest = s.strip_prefix("regval:")?;
+        let (kind, hex) = rest.split_once(':')?;
+        if hex.len() % 2 != 0 {
+            return None;
+        }
+        let data = (0..hex.len())
+            .step_by(2)
+            .map(|i| {
+                let pair = hex.get(i..i + 2)?;
+                if pair.bytes().any(|b| b.is_ascii_uppercase()) {
+                    return None;
+                }
+                u8::from_str_radix(pair, 16).ok()
+            })
+            .collect::<Option<Vec<u8>>>()?;
+        Some(Self::RegValue(RegValue {
+            kind: kind_from_name(kind)?,
+            data,
+        }))
+    }
+}
+
+fn kind_name(kind: RegKind) -> &'static str {
+    match kind {
+        RegKind::Sz => "sz",
+        RegKind::ExpandSz => "expand_sz",
+        RegKind::MultiSz => "multi_sz",
+        RegKind::Dword => "dword",
+        RegKind::Qword => "qword",
+        RegKind::Binary => "binary",
+    }
+}
+
+fn kind_from_name(s: &str) -> Option<RegKind> {
+    Some(match s {
+        "sz" => RegKind::Sz,
+        "expand_sz" => RegKind::ExpandSz,
+        "multi_sz" => RegKind::MultiSz,
+        "dword" => RegKind::Dword,
+        "qword" => RegKind::Qword,
+        "binary" => RegKind::Binary,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_round_trip_and_ignore_case() {
+        for s in [
+            r"file:{RoamingAppData}\yasb\config.yaml",
+            r"dir:{State}\packs\a@1",
+            r"regkey:HKCU\Software\WinRice-Test",
+            r"regval:HKCU\Software\Microsoft\Windows\CurrentVersion\Run|YASB",
+            r"regval:HKCU\Software\X|",
+        ] {
+            let k = ResourceKey::parse(s).expect(s);
+            assert_eq!(k.as_str(), s);
+            assert_eq!(ResourceKey::parse(&k.to_string()).expect("again"), k);
+        }
+        let a = ResourceKey::parse(r"file:{Profile}\A\Config.YAML").expect("a");
+        let b = ResourceKey::parse(r"file:{Profile}\a\config.yaml").expect("b");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn bad_keys_are_refused() {
+        for s in [
+            r"file:{Profile}",
+            r"file:{Profile}\",
+            r"file:{Profile}\..\x",
+            r"file:{Profile}\a\.\b",
+            r"file:{Profile}\a\\b",
+            r"file:{Nope}\a",
+            r"file:C:\Windows\x",
+            r"file:{Profile}\a:stream",
+            r"file:{Profile}\CON",
+            r"file:{Profile}\nul.txt",
+            r"file:{Profile}\trailing.",
+            r"file:{Profile}\a/b",
+            "file:{Profile}\\a\u{1}b",
+            r"regkey:HKLM\Software\X",
+            r"regkey:HKCU\",
+            r"regval:HKCU\Software\X",
+            r"regval:HKCU\Software\X|a|b",
+            r"other:x",
+            "nocolon",
+        ] {
+            assert!(ResourceKey::parse(s).is_err(), "{s} must be refused");
+        }
+    }
+
+    #[test]
+    fn resolve_stays_under_the_root() {
+        let roots = Roots {
+            profile: PathBuf::from(r"C:\P"),
+            roaming_app_data: PathBuf::from(r"C:\R"),
+            local_app_data: PathBuf::from(r"C:\L"),
+            state: PathBuf::from(r"C:\S"),
+        };
+        let k = ResourceKey::parse(r"file:{RoamingAppData}\yasb\config.yaml").expect("k");
+        let p = roots.resolve(k.path().expect("path"));
+        assert_eq!(p, PathBuf::from(r"C:\R\yasb\config.yaml"));
+    }
+
+    #[test]
+    fn states_round_trip() {
+        let states = [
+            ResourceState::Absent,
+            ResourceState::Dir,
+            ResourceState::RegKey,
+            ResourceState::File {
+                hash: Hash::of(b"x"),
+                size: 1,
+            },
+            ResourceState::RegValue(RegValue {
+                kind: RegKind::ExpandSz,
+                data: vec![0, 1, 0xff],
+            }),
+            ResourceState::RegValue(RegValue {
+                kind: RegKind::Binary,
+                data: vec![],
+            }),
+        ];
+        for s in states {
+            assert_eq!(ResourceState::from_db(&s.to_db()), Some(s.clone()), "{s:?}");
+        }
+        for bad in [
+            "",
+            "file:zz:1",
+            "regval:sz:0",
+            "regval:sz:AB",
+            "regval:nope:00",
+        ] {
+            assert_eq!(ResourceState::from_db(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn keys_accept_matching_states() {
+        let f = ResourceKey::parse(r"file:{Profile}\a").expect("f");
+        assert!(f.accepts(&ResourceState::Absent));
+        assert!(!f.accepts(&ResourceState::Dir));
+        let d = ResourceKey::parse(r"dir:{Profile}\a").expect("d");
+        assert!(d.accepts(&ResourceState::Dir));
+    }
+}

@@ -21,6 +21,19 @@ Project decisions, newest first. Read this first in every new conversation and a
 7. **Monetization (open, raised by the user 2026-12-04).** WinRice stays open source; the user needs to start earning (not necessarily from WinRice). Options discussed, nothing decided: sponsorships from the first public preview (GitHub Sponsors or similar; which payment services work for a developer in Turkey must be researched first, e.g. PayPal does not operate in Turkey); a paid build in the Microsoft Store with the same open code (the Krita model; also avoids SmartScreen, but Tauri has no MSIX output, ADR 0008); later, paid extras that don't touch safety or core features (for example creator tools or setup sync); a theme marketplace is too heavy for now. Realistic view: WinRice is most valuable as a portfolio project; faster income likely comes from freelance or internship work using the same skills.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-06: Resource keys and plans
+- `engine::resource`:
+  - Keys `dir:`, `file:`, `regkey:HKCU\…`, `regval:HKCU\…|name`, with the known-folder tokens of spec 003 §3.1.
+  - Each path part is checked: no `.`/`..`, no characters Windows refuses (`:` excludes alternate streams), no trailing dot or space, no device names (`CON`, `NUL`, `COM1`…).
+  - Equality and order are case-insensitive.
+  - States serialize to compact text for the database.
+- `engine::plan`:
+  - A plan covers only the target snapshot's keys; anything else is unmanaged and untouched.
+  - The order is fixed by kind and depth (writes before removals; parents first on create, children first on remove).
+  - A target that keeps something inside a parent it marks absent is refused.
+  - Every step has an exact inverse.
+  - The plan hash is SHA-256 over a versioned canonical text of the steps.
+
 ## 2026-12-06: Demand and the risks of the approach (discussed, nothing changed yet)
 The user asked whether people will want WinRice, why nobody built it before, why tools like YASB use config files, and whether our approach has a weak spot. My answer, without new research:
 - **Why config files:** these tools are built by power users for power users. Text config costs the author nothing to build, and it can be shared, versioned and diffed (the Linux dotfiles culture). A GUI is a second product to maintain.

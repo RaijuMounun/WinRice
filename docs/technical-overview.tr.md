@@ -117,13 +117,26 @@ Bu, asıl önemli testi mümkün kılıyor: bir tema değişikliğini çalışt�
   - Bir veritabanı satırı bir dosyaya işaret etmeden önce o dosya diske tam olarak yazılmış oluyor.
   - Kaydetme işlemi her sistem çağrısında, etkiden önce ve sonra çökertilerek test edildi. Sonuç ya tam bir dosya ya da hiçbir şey; tekrar denemek her zaman başarılı oluyor.
 
-Test sayısı: 41 test, hepsi geçiyor. 27'si sahte sistem ve bellekteki veritabanıyla, 14'ü gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+#### Kaynaklar ve planlar
+
+- **Kaynak anahtarları**, WinRice'ın yönettiği şeyleri adlandırır; örneğin `file:{RoamingAppData}\yasb\config.yaml` ya da HKCU altındaki bir kayıt defteri değeri.
+  - Yollar bilinen bir klasörden başlar (profil, roaming ya da local app data, WinRice'ın durum klasörü). Profil klasörü taşınsa bile çalışır.
+  - Anahtarlar sıkı kontrol edilir: `..` yok, `CON` gibi Windows'un ayrılmış adları yok, akış (stream) sözdizimi yok, HKCU dışında kovan yok. Bir anahtar kendi klasörünün dışını gösteremez.
+  - Anahtarlar Windows gibi büyük/küçük harf ayırmadan karşılaştırılır.
+- **Planlar** iki tam anlık görüntüden hesaplanır:
+  - Hedef görüntüde olmayan hiçbir şey yönetilmez ve ona asla dokunulmaz.
+  - Sıra hesaplanır, asla paketten alınmaz: önce klasörler ve kayıt defteri anahtarları (üstten alta), sonra dosyalar, sonra onları gösterebilecek kayıt defteri değerleri. Tüm silmeler tüm yazmalardan sonra gelir, alttan üste.
+  - Bir dosyayı, aynı anda silinecek bir klasörün içine koymaya çalışan bir hedef reddedilir.
+  - Her adımın birebir tersi var; geri alma bunu kullanır.
+  - Planın hash'i her adımı kapsar; bir dosyada tek bayt değişse bile hash değişir.
+
+Test sayısı: 52 test, hepsi geçiyor. 38'i sahte sistem ve bellekteki veritabanıyla, 14'ü gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
 ### M1'in geri kalanı: motorun kendisi
 
-- **Kaynak durumları ve plan.** Mevcut durum ile hedef anlık görüntü arasındaki fark, sıralı adımlara dönüşecek: önce klasörler, kayıt defteri değerlerinden önce dosyalar, tüm yazmalardan sonra silmeler.
+- **Mevcut durumun okunması:** her anahtarın gerçek sistemdeki durumu okunacak, dosya sürümleri depoya kaydedilecek.
 - **Durum kilidi:** tek bir WinRice çalışabilsin diye.
 - **Günlük ve işlemler.** Plan hash'i kontrolü, ön kontroller, ardından her adımın kontrolü, işi ve doğrulaması. Geri almada tamamlanan adımlar ters sırayla geri alınıyor.
 - **Kurtarma**, her başlangıçta. Geri alınamayan bir şey olursa "onarım gerekiyor" durumu: tekrar deneme, yeniden başlatma önerisi ve "her şeyi şu anki haliyle bırak".
