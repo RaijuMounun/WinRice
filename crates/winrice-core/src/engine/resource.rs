@@ -258,7 +258,7 @@ impl ResourceKey {
             Target::RegKey(k) => format!("regkey:{k}"),
             Target::RegValue(k, n) => format!("regval:{k}|{n}"),
         };
-        let folded = text.to_uppercase();
+        let folded = crate::sys::fold_case(&text);
         Self {
             target,
             text,

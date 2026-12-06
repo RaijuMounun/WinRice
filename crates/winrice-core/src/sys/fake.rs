@@ -98,7 +98,7 @@ impl Default for FakeSystem {
 }
 
 fn fold(s: &str) -> String {
-    s.to_uppercase()
+    super::fold_case(s)
 }
 
 fn fold_path(path: &Path) -> String {

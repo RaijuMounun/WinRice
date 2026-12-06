@@ -11,6 +11,7 @@
 mod error;
 pub mod fake;
 pub mod retry;
+mod upcase_table;
 #[cfg(windows)]
 pub mod win32;
 
@@ -18,6 +19,32 @@ pub use error::{SysError, SysResult};
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+
+/// Folds a name for case-insensitive comparison the way NTFS and the
+/// registry do: each UTF-16 unit is mapped through Windows' own upcase table
+/// (generated from `RtlUpcaseUnicodeChar`, see `tools/upcase`).
+///
+/// Rust's `to_uppercase` is not that table. It is the full Unicode mapping
+/// (`ß` becomes `SS`), and even its one-to-one part differs from Windows in
+/// about 250 characters: Windows leaves the Turkish dotless `ı` alone, so
+/// `ı.txt` and `I.txt` are two files there. Units outside the table, and
+/// characters outside the Basic Multilingual Plane, are kept as they are.
+///
+/// A volume keeps the table of the Windows that formatted it; tables of
+/// current Windows versions agree on everything names use in practice.
+pub fn fold_case(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let Ok(unit) = u16::try_from(u32::from(c)) else {
+                return c;
+            };
+            match upcase_table::UPCASE.binary_search_by_key(&unit, |&(from, _)| from) {
+                Ok(i) => char::from_u32(u32::from(upcase_table::UPCASE[i].1)).unwrap_or(c),
+                Err(_) => c,
+            }
+        })
+        .collect()
+}
 
 /// What is at a path, read without following reparse points.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +187,22 @@ impl Clock for SystemClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fold_case_is_one_to_one_like_windows() {
+        assert_eq!(fold_case("Config.yaml"), "CONFIG.YAML");
+        assert_eq!(fold_case("ı"), "ı", "Windows leaves dotless i alone");
+        assert_eq!(fold_case("i"), "I");
+        assert_eq!(fold_case("ß"), "ß", "no simple uppercase: kept");
+        assert_ne!(fold_case("straße"), fold_case("STRASSE"));
+        assert_eq!(fold_case("ﬁ"), "ﬁ");
+        assert_eq!(fold_case("𐐨"), "𐐨", "outside the BMP: kept");
+        assert_eq!(fold_case("ä"), "Ä");
+        assert!(
+            upcase_table::UPCASE.windows(2).all(|w| w[0].0 < w[1].0),
+            "table is sorted for binary search"
+        );
+    }
 
     #[test]
     fn hkcu_key_rejects_empty_parts() {

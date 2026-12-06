@@ -321,3 +321,33 @@ fn resolve_refuses_a_junction_on_the_way() {
     );
     std::fs::remove_dir(dir.path().join(r"Roaming\yasb")).expect("remove junction");
 }
+
+/// The fake and resource keys fold names with `sys::fold_case`. Check it
+/// agrees with NTFS on the cases that differ from Rust's `to_uppercase`
+/// (review finding 8).
+#[test]
+fn fold_case_agrees_with_ntfs() {
+    use winrice_core::sys::fold_case;
+    let dir = temp();
+    for (a, b) in [
+        ("straße", "STRASSE"),
+        ("ä", "Ä"),
+        ("ı", "I"),
+        ("i", "I"),
+        ("ﬁ", "FI"),
+        ("ς", "Σ"),
+        ("\u{10D0}", "\u{1C90}"),
+        ("µ", "Μ"),
+        ("Config.yaml", "CONFIG.YAML"),
+    ] {
+        let pa = dir.path().join(a);
+        std::fs::write(&pa, b"x").expect("write");
+        let same_on_disk = WinFs.node(&dir.path().join(b)) != Ok(Node::Absent);
+        std::fs::remove_file(&pa).expect("clean");
+        assert_eq!(
+            fold_case(a) == fold_case(b),
+            same_on_disk,
+            "{a} vs {b}: NTFS says same={same_on_disk}"
+        );
+    }
+}
