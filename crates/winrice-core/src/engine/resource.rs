@@ -528,22 +528,23 @@ mod tests {
             state: PathBuf::from(r"C:\S"),
         };
         let k = ResourceKey::parse(r"file:{RoamingAppData}\yasb\config.yaml").expect("k");
+        // Compared as Windows writes paths: off Windows, `PathBuf::push`
+        // joins with `/`, which the fake accepts as a separator too.
+        let win = |p: &PathBuf| p.to_string_lossy().replace('/', "\\");
         let want = PathBuf::from(r"C:\R\yasb\config.yaml");
-        assert_eq!(roots.join(k.path().expect("path")), want);
+        assert_eq!(win(&roots.join(k.path().expect("path"))), win(&want));
 
         let sys = crate::sys::fake::FakeSystem::new();
         let path = k.path().expect("path");
+        let resolved =
+            |sys: &crate::sys::fake::FakeSystem| roots.resolve(sys, path).map(|p| win(&p));
         sys.add_dir_all(r"C:\R");
-        assert_eq!(roots.resolve(&sys, path), Ok(want.clone()), "folder absent");
+        assert_eq!(resolved(&sys), Ok(win(&want)), "folder absent");
         sys.add_dir_all(r"C:\R\yasb");
-        assert_eq!(
-            roots.resolve(&sys, path),
-            Ok(want.clone()),
-            "folder present"
-        );
+        assert_eq!(resolved(&sys), Ok(win(&want)), "folder present");
         // The last part is left to the Fs call that acts on it.
         sys.put_link(&want);
-        assert_eq!(roots.resolve(&sys, path), Ok(want));
+        assert_eq!(resolved(&sys), Ok(win(&want)));
     }
 
     /// Review finding 5: a junction in a folder on the way is refused, not
