@@ -1,6 +1,6 @@
 # WinRice: technical overview
 
-Status on 2026-12-06. What is done, and what is left. The details live in the linked documents; this page is the map. Turkish version: [technical-overview.tr.md](technical-overview.tr.md). The two are kept in step.
+Status on 2026-12-07. What is done, and what is left. The details live in the linked documents; this page is the map. Turkish version: [technical-overview.tr.md](technical-overview.tr.md). The two are kept in step.
 
 ## What WinRice is
 
@@ -116,7 +116,23 @@ This makes the key test possible: run a theme change, crash it at every single s
   - Every step has an exact inverse, used for rollback.
   - The plan's hash covers every step, so even a one-byte change in a file gives a different hash.
 
-Test count: 52 tests, all passing. 38 run against the fake system and an in-memory database; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+### Code review of M0 and M1 so far (2026-12-07)
+
+A hostile review of the engine code, the tests, the Sandbox harness and CI found ten problems; each was checked while fixing it, and fixing them turned up an eleventh. All are fixed:
+
+- **A failed file replace can no longer lose the old file.** Windows' replace operation, called without a backup name, can delete the old file or leave it under a name nobody knows when it fails halfway. WinRice now always gives it a backup name, which the journal will record. If the replace stops halfway, WinRice moves the old file back or reports exactly where it is.
+- **Long paths work everywhere.** Paths over 260 characters could be created but not replaced or deleted.
+- **Registry values are stored byte for byte.** Windows' usual registry write function quietly added a terminator to some text values, about one write in four (found while verifying the fixes). WinRice now writes and reads through the lower-level calls that store exactly what they are given.
+- **Junctions on the way are refused.** Only the last part of a path used to be checked. A folder such as `%APPDATA%\yasb` that is a junction into a dotfiles repository is now refused instead of written through.
+- **Names compare exactly like Windows.** Rust's uppercase rules differ from Windows' in about 250 characters (`ß`, the Turkish dotless `ı`, Georgian). Two files that are different on Windows could have become one key. WinRice now uses a copy of Windows' own table, generated from Windows itself, and a test checks it against the real disk.
+- **The fake behaves like the real system, provably.** One set of contract checks runs against both the fake and real Windows (files and registry). The fake learned read-only files on the way.
+- **Smaller fixes:**
+  - A damaged file in the content store is now repaired, not trusted because its size is right.
+  - Pruning old restore points is no longer blocked by the history of past transactions.
+  - CI now also builds the engine on Linux, as ADR 0009 requires.
+- **The Sandbox harness sees more.** Leftover links and junctions, folders it can't read, renames that only change letter case, and content changes in files held open by other programs now all show up in the diff.
+
+Test count: 83 tests, all passing. 55 run against the fake system and an in-memory database; 28 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
@@ -138,6 +154,7 @@ Test count: 52 tests, all passing. 38 run against the fake system and an in-memo
 - **YASB MSI behaviour:** install, upgrade, downgrade, uninstall, and what is left behind. Runs in the Sandbox; needs the user's go-ahead to download YASB there.
 - **The Windows permission prompt for a standard (non-admin) user**, in the Sandbox.
 - **Mica and Acrylic window effects in Tauri**, once the app window exists.
+- **Sandbox baseline with the new snapshot.** The snapshot was improved in the code review but not yet re-run in the Sandbox: Windows Sandbox failed to start on 2026-12-07 (error 0x80070490). Try again after a restart.
 - **OneDrive placeholders.** Files that live only in the cloud until opened. WinRice already reports "this file is only in OneDrive" when it can't download one, but there is no automatic test yet. Real OneDrive needs an account sign-in and isn't wanted on the development PC for now. A possible later route without OneDrive: a small test-only cloud provider built on the same Windows API that OneDrive uses, run in the Sandbox.
 
 ### Later milestones

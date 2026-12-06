@@ -1,6 +1,6 @@
 # WinRice: teknik genel bakış
 
-Durum: 6 Aralık 2026. Neler yapıldı, neler kaldı. Ayrıntılar bağlantı verilen belgelerde; bu sayfa bir harita. İngilizce sürümü: [technical-overview.md](technical-overview.md). İkisi birlikte güncel tutulur.
+Durum: 7 Aralık 2026. Neler yapıldı, neler kaldı. Ayrıntılar bağlantı verilen belgelerde; bu sayfa bir harita. İngilizce sürümü: [technical-overview.md](technical-overview.md). İkisi birlikte güncel tutulur.
 
 ## WinRice nedir
 
@@ -130,7 +130,23 @@ Bu, asıl önemli testi mümkün kılıyor: bir tema değişikliğini çalışt�
   - Her adımın birebir tersi var; geri alma bunu kullanır.
   - Planın hash'i her adımı kapsar; bir dosyada tek bayt değişse bile hash değişir.
 
-Test sayısı: 52 test, hepsi geçiyor. 38'i sahte sistem ve bellekteki veritabanıyla, 14'ü gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+### M0 ve M1 kodunun review'u (2026-12-07)
+
+Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve on sorun bulundu. Her biri düzeltilirken ayrıca doğrulandı, düzeltmeler sırasında da on birinci bir sorun çıktı. Hepsi düzeltildi:
+
+- **Başarısız bir dosya değiştirme artık eski dosyayı kaybettiremez.** Windows'un dosya değiştirme işlemi yedek adı verilmeden çağrılırsa, yarıda kaldığında eski dosyayı silebilir ya da kimsenin bilmediği bir ada taşıyabilir. WinRice artık her zaman bir yedek adı veriyor ve günlük bu adı kaydedecek. İşlem yarıda kalırsa eski dosya geri taşınıyor ya da tam olarak nerede olduğu raporlanıyor.
+- **Uzun yollar her yerde çalışıyor.** 260 karakteri aşan yollarda dosya oluşturulabiliyordu ama yerine konamıyor ve silinemiyordu.
+- **Kayıt defteri değerleri bayt bayt saklanıyor.** Windows'un alışılmış yazma fonksiyonu bazı metin değerlerinin sonuna sessizce bir sonlandırıcı ekliyordu, yaklaşık dört yazmada bir (düzeltmeleri doğrularken bulundu). WinRice artık kendisine verileni olduğu gibi saklayan alt seviye çağrılarla yazıp okuyor.
+- **Yoldaki junction'lar reddediliyor.** Eskiden yolun yalnızca son parçası kontrol ediliyordu. `%APPDATA%\yasb` gibi bir dotfiles deposuna junction olan bir klasör artık reddediliyor, içinden yazılmıyor.
+- **İsimler tam Windows gibi karşılaştırılıyor.** Rust'ın büyük harf kuralları Windows'unkinden yaklaşık 250 karakterde ayrılıyor (`ß`, Türkçe noktasız `ı`, Gürcüce). Windows'ta farklı olan iki dosya tek anahtara düşebiliyordu. WinRice artık Windows'un kendisinden üretilen tablosunun bir kopyasını kullanıyor; bir test bunu gerçek diskle karşılaştırıyor.
+- **Sahte sistem gerçeğiyle aynı davranıyor, kanıtlı olarak.** Tek bir sözleşme test seti hem sahte sistemde hem gerçek Windows'ta (dosyalar ve kayıt defteri) çalışıyor. Bu sırada sahte sisteme salt okunur dosyalar da eklendi.
+- **Küçük düzeltmeler:**
+  - İçerik deposundaki bozuk bir dosya artık boyutu doğru diye güvenilmiyor, onarılıyor.
+  - Eski geri dönüş noktalarını temizlemek artık geçmiş işlemlerin kaydına takılmıyor.
+  - CI, ADR 0009'un istediği gibi motoru Linux'ta da derliyor.
+- **Sandbox düzeneği daha çok şey görüyor.** Geride kalan link ve junction'lar, okunamayan klasörler, sadece harf büyüklüğünü değiştiren yeniden adlandırmalar ve başka programların açık tuttuğu dosyalardaki içerik değişiklikleri artık farkta görünüyor.
+
+Test sayısı: 83 test, hepsi geçiyor. 55'i sahte sistem ve bellekteki veritabanıyla, 28'i gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
@@ -152,6 +168,7 @@ Test sayısı: 52 test, hepsi geçiyor. 38'i sahte sistem ve bellekteki veritaba
 - **YASB MSI davranışı:** kurma, yükseltme, düşürme, kaldırma ve geride kalanlar. Sandbox'ta çalışacak; YASB'ı orada indirmek için kullanıcının onayı gerekiyor.
 - **Standart (yönetici olmayan) bir kullanıcı için Windows izin istemi**, Sandbox'ta.
 - **Tauri'de Mica ve Acrylic pencere efektleri**, uygulama penceresi olunca.
+- **Yeni snapshot ile Sandbox temel koşusu.** Snapshot code review'da iyileştirildi ama Sandbox'ta henüz yeniden koşulmadı: 7 Aralık 2026'da Windows Sandbox açılmadı (hata 0x80070490). Yeniden başlattıktan sonra tekrar denenecek.
 - **OneDrive yer tutucuları.** Bunlar açılana kadar sadece bulutta duran dosyalar. WinRice birini indiremediğinde "bu dosya sadece OneDrive'da" diyor, ama henüz otomatik test yok. Gerçek OneDrive hesapla oturum açmayı gerektiriyor ve şu an geliştirme bilgisayarında istenmiyor. İleride OneDrive'sız bir yol var: OneDrive'ın kullandığı Windows API'siyle küçük, sadece test amaçlı bir bulut sağlayıcı yazıp Sandbox'ta çalıştırmak.
 
 ### Sonraki aşamalar

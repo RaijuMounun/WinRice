@@ -16,7 +16,9 @@ $patterns = foreach ($file in $Allowlist) {
     Get-Content -LiteralPath $file | Where-Object { $_ -and -not $_.StartsWith('#') }
 }
 
-$diff = Compare-Object (Get-Content -LiteralPath $Before) (Get-Content -LiteralPath $After)
+# Case-sensitive: renaming a file or value to other letter case is a change too
+# (Compare-Object ignores case by default).
+$diff = Compare-Object (Get-Content -LiteralPath $Before) (Get-Content -LiteralPath $After) -CaseSensitive
 $unexpected = foreach ($d in $diff) {
     $line = "$($d.SideIndicator) $($d.InputObject)"
     if (-not ($patterns | Where-Object { $d.InputObject -match $_ })) { $line }
