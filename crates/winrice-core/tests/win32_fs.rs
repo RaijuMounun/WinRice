@@ -39,13 +39,60 @@ fn write_new_then_replace_existing_and_absent() {
         WinFs.write_new(&tmp, b"again"),
         Err(SysError::AlreadyExists)
     );
-    WinFs.replace(&tmp, &target).expect("replace onto absent");
+    WinFs
+        .replace(&tmp, &target, &target.with_extension("old"))
+        .expect("replace onto absent");
     assert_eq!(WinFs.read(&target), Ok(b"first".to_vec()));
     assert_eq!(WinFs.node(&tmp), Ok(Node::Absent));
 
     WinFs.write_new(&tmp, b"second").expect("write temp");
-    WinFs.replace(&tmp, &target).expect("replace existing");
+    let backup = target.with_extension("old");
+    WinFs
+        .replace(&tmp, &target, &backup)
+        .expect("replace existing");
     assert_eq!(WinFs.read(&target), Ok(b"second".to_vec()));
+    assert_eq!(
+        WinFs.read(&backup),
+        Ok(b"first".to_vec()),
+        "old content kept"
+    );
+
+    // A backup name that is taken is refused before anything changes.
+    WinFs.write_new(&tmp, b"third").expect("write temp");
+    assert_eq!(
+        WinFs.replace(&tmp, &target, &backup),
+        Err(SysError::AlreadyExists)
+    );
+    assert_eq!(WinFs.read(&target), Ok(b"second".to_vec()));
+    assert_eq!(WinFs.read(&tmp), Ok(b"third".to_vec()));
+}
+
+/// Paths over 260 characters work for every call, not only the ones the
+/// standard library makes (it adds the verbatim prefix itself; we must too).
+#[test]
+fn long_paths_work_for_every_call() {
+    let dir = temp();
+    let mut deep = dir.path().to_path_buf();
+    for i in 0..6 {
+        deep.push(format!("{i}-{}", "d".repeat(50)));
+        WinFs.create_dir(&deep).expect("create deep dir");
+    }
+    assert!(deep.as_os_str().len() > 300);
+    let target = deep.join("config.yaml");
+    let tmp = deep.join("config.yaml.tmp");
+    let backup = deep.join("config.yaml.old");
+
+    WinFs.write_new(&tmp, b"one").expect("write");
+    WinFs
+        .replace(&tmp, &target, &backup)
+        .expect("move into place");
+    WinFs.write_new(&tmp, b"two").expect("write");
+    WinFs.replace(&tmp, &target, &backup).expect("replace");
+    assert_eq!(WinFs.read(&target), Ok(b"two".to_vec()));
+    WinFs.remove_file(&backup).expect("remove backup");
+    WinFs.remove_file(&target).expect("remove");
+    assert_eq!(WinFs.node(&target), Ok(Node::Absent));
+    WinFs.remove_dir(&deep).expect("remove deep dir");
 }
 
 #[test]
@@ -111,10 +158,13 @@ fn replace_over_a_held_file_is_a_sharing_violation() {
     WinFs.write_new(&tmp, b"new").expect("write temp");
 
     let held = hold_exclusively(&target);
-    let err = WinFs.replace(&tmp, &target).expect_err("target is held");
+    let err = WinFs
+        .replace(&tmp, &target, &target.with_extension("old"))
+        .expect_err("target is held");
     drop(held);
     assert_eq!(err, SysError::SharingViolation, "got {err:?}");
     assert_eq!(WinFs.read(&target), Ok(b"old".to_vec()), "nothing changed");
+    assert_eq!(WinFs.node(&target.with_extension("old")), Ok(Node::Absent));
 }
 
 #[test]
@@ -132,7 +182,7 @@ fn retry_waits_out_a_short_hold() {
     });
     let start = Instant::now();
     with_retry(&SystemClock, &RetryPolicy::default(), || {
-        WinFs.replace(&tmp, &target)
+        WinFs.replace(&tmp, &target, &target.with_extension("old"))
     })
     .expect("succeeds once released");
     releaser.join().expect("thread");
@@ -153,7 +203,9 @@ fn retry_gives_up_on_a_lasting_hold() {
         budget: Duration::from_millis(300),
         ..RetryPolicy::default()
     };
-    let r = with_retry(&SystemClock, &policy, || WinFs.replace(&tmp, &target));
+    let r = with_retry(&SystemClock, &policy, || {
+        WinFs.replace(&tmp, &target, &target.with_extension("old"))
+    });
     assert_eq!(r, Err(SysError::SharingViolation));
 }
 
@@ -168,7 +220,7 @@ fn read_only_target_stays_access_denied() {
     std::fs::set_permissions(&target, perms.clone()).expect("set read-only");
     WinFs.write_new(&tmp, b"new").expect("write temp");
 
-    let r = WinFs.replace(&tmp, &target);
+    let r = WinFs.replace(&tmp, &target, &target.with_extension("old"));
     let removed = WinFs.remove_file(&target);
     #[allow(clippy::permissions_set_readonly_false)]
     perms.set_readonly(false);
@@ -211,7 +263,9 @@ fn replace_keeps_explicit_acl_entries() {
     assert!(before.contains("(R)"), "entry was added: {before}");
 
     WinFs.write_new(&tmp, b"new").expect("write temp");
-    WinFs.replace(&tmp, &target).expect("replace");
+    WinFs
+        .replace(&tmp, &target, &target.with_extension("old"))
+        .expect("replace");
     assert_eq!(WinFs.read(&target), Ok(b"new".to_vec()));
     assert_eq!(icacls(&target, &[]), before, "same ACL after replace");
 }
@@ -232,7 +286,9 @@ fn replace_keeps_the_hidden_attribute() {
     assert!(ok.success());
 
     WinFs.write_new(&tmp, b"new").expect("write temp");
-    WinFs.replace(&tmp, &target).expect("replace");
+    WinFs
+        .replace(&tmp, &target, &target.with_extension("old"))
+        .expect("replace");
     let attrs = std::fs::metadata(&target).expect("meta").file_attributes();
     assert_ne!(attrs & HIDDEN, 0, "still hidden");
 }

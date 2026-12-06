@@ -32,6 +32,7 @@ mod code {
     pub const ALREADY_EXISTS: i32 = 183;
     pub const UNABLE_TO_REMOVE_REPLACED: i32 = 1175;
     pub const UNABLE_TO_MOVE_REPLACEMENT: i32 = 1176;
+    pub const UNABLE_TO_MOVE_REPLACEMENT_2: i32 = 1177;
     pub const CANT_ACCESS_FILE: i32 = 1920;
     /// `ERROR_CLOUD_FILE_*` lie in 358..=404 (winerror.h).
     pub const CLOUD_FIRST: i32 = 358;
@@ -71,12 +72,32 @@ fn map_io(e: io::Error) -> SysError {
     }
 }
 
+/// A NUL-terminated wide path for the raw Win32 calls, in verbatim form
+/// (`\\?\C:\...`, `\\?\UNC\server\...`) so paths over 260 characters work.
+/// The standard library does the same for its own calls; without it, a deep
+/// folder could be written by `write_new` but never replaced or deleted.
 fn wide(path: &Path) -> SysResult<Vec<u16>> {
-    let w: Vec<u16> = OsStr::new(path).encode_wide().collect();
-    if w.contains(&0) {
-        return Err(SysError::InvalidPath(path.display().to_string()));
+    let invalid = || SysError::InvalidPath(path.display().to_string());
+    let s = path.to_str().ok_or_else(invalid)?;
+    if s.contains('\0') {
+        return Err(invalid());
     }
-    Ok(w.into_iter().chain(std::iter::once(0)).collect())
+    let verbatim = if s.starts_with(r"\\?\") {
+        s.to_owned()
+    } else {
+        // Verbatim paths skip all normalisation, so normalise first
+        // (GetFullPathNameW: separators, `.` and `..`).
+        let full = std::path::absolute(path).map_err(map_io)?;
+        let full = full.to_str().ok_or_else(invalid)?;
+        match full.strip_prefix(r"\\") {
+            Some(unc) => format!(r"\\?\UNC\{unc}"),
+            None => format!(r"\\?\{full}"),
+        }
+    };
+    Ok(OsStr::new(&verbatim)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect())
 }
 
 /// Opens `path` itself (not what a link points to), with no data access, so
@@ -195,7 +216,7 @@ impl Fs for WinFs {
         Ok(())
     }
 
-    fn replace(&self, from: &Path, to: &Path) -> SysResult<()> {
+    fn replace(&self, from: &Path, to: &Path, backup: &Path) -> SysResult<()> {
         let (from_w, to_w) = (wide(from)?, wide(to)?);
         match self.node(to)? {
             Node::File { .. } => {}
@@ -203,19 +224,28 @@ impl Fs for WinFs {
             Node::Dir => return Err(SysError::AccessDenied),
             Node::Link => return Err(SysError::LinkRefused),
         }
+        // ReplaceFileW would silently overwrite an existing backup file.
+        if self.node(backup)? != Node::Absent {
+            return Err(SysError::AlreadyExists);
+        }
+        let backup_w = wide(backup)?;
         // An existing target keeps its ACL, attributes (hidden, system) and
         // other file identity: ReplaceFileW copies them onto the new content
         // before swapping (spec 003 §3.2). MoveFileExW would give the file the
         // temp file's inherited ACL and drop explicit entries (measured).
-        // Without a backup name, a failure leaves both files under their own
-        // names (ERROR_UNABLE_TO_REMOVE_REPLACED, _MOVE_REPLACEMENT).
-        // SAFETY: both buffers are NUL-terminated UTF-16 and outlive the call;
-        // the optional arguments are null as documented.
+        //
+        // The backup name is not optional for us. Without one, documented
+        // failures lose the old file: ERROR_UNABLE_TO_MOVE_REPLACEMENT deletes
+        // it, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 leaves it under a name nobody
+        // knows. With one, 1175 and 1176 change nothing, and 1177 leaves the
+        // old file at `backup`, which we try to move back.
+        // SAFETY: all three buffers are NUL-terminated UTF-16 and outlive the
+        // call; the reserved arguments are null as documented.
         let ok = unsafe {
             ReplaceFileW(
                 to_w.as_ptr(),
                 from_w.as_ptr(),
-                std::ptr::null(),
+                backup_w.as_ptr(),
                 0,
                 std::ptr::null(),
                 std::ptr::null(),
@@ -225,6 +255,17 @@ impl Fs for WinFs {
             let err = io::Error::last_os_error();
             let err = match err.raw_os_error() {
                 Some(code::UNABLE_TO_REMOVE_REPLACED | code::UNABLE_TO_MOVE_REPLACEMENT) => {
+                    SysError::AccessDenied
+                }
+                Some(code::UNABLE_TO_MOVE_REPLACEMENT_2) => {
+                    // SAFETY: both buffers are NUL-terminated UTF-16 and
+                    // outlive the call. No REPLACE_EXISTING: `to` is absent.
+                    let back = unsafe {
+                        MoveFileExW(backup_w.as_ptr(), to_w.as_ptr(), MOVEFILE_WRITE_THROUGH)
+                    };
+                    if back == 0 {
+                        return Err(SysError::ReplaceIncomplete);
+                    }
                     SysError::AccessDenied
                 }
                 _ => map_io(err),
@@ -295,10 +336,53 @@ use windows_sys::Win32::System::Registry::{
     REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_OPENED_EXISTING_KEY,
     REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
     RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegQueryValueExW, RegSetValueExW,
 };
 
-const ERROR_MORE_DATA: u32 = 234;
+use windows_sys::Wdk::System::Registry::{
+    KeyValuePartialInformation, NtQueryValueKey, NtSetValueKey,
+};
+use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, UNICODE_STRING};
+
+const STATUS_BUFFER_OVERFLOW: u32 = 0x8000_0005;
+const STATUS_BUFFER_TOO_SMALL: u32 = 0xC000_0023;
+const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
+
+/// A value name as the NT registry calls take it (counted, no terminator).
+struct ValueName(Vec<u16>);
+
+impl ValueName {
+    /// Borrows the name; valid while `self` lives.
+    fn unicode(&self) -> UNICODE_STRING {
+        // Length fits: checked in `value_name`.
+        let len = (self.0.len() * 2) as u16;
+        UNICODE_STRING {
+            Length: len,
+            MaximumLength: len,
+            Buffer: self.0.as_ptr().cast_mut(),
+        }
+    }
+}
+
+fn value_name(name: &str) -> SysResult<ValueName> {
+    let w: Vec<u16> = name.encode_utf16().collect();
+    if w.contains(&0) || w.len() * 2 > usize::from(u16::MAX) {
+        return Err(SysError::InvalidPath(name.escape_debug().to_string()));
+    }
+    Ok(ValueName(w))
+}
+
+fn nt_error(status: i32) -> SysError {
+    // SAFETY: plain conversion of a status code.
+    let code = unsafe { RtlNtStatusToDosError(status) } as i32;
+    map_os(code, io::Error::from_raw_os_error(code).to_string())
+}
+
+/// The bytes of a `u32` buffer, in memory order.
+fn as_bytes(buf: &[u32]) -> &[u8] {
+    // SAFETY: any u32 slice is a valid u8 slice of four times the length;
+    // u8 has alignment 1 and the lifetime is tied to `buf`.
+    unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), buf.len() * 4) }
+}
 
 /// Registry functions return the error code instead of setting the last error.
 fn check(status: u32) -> SysResult<()> {
@@ -444,57 +528,84 @@ impl Registry for WinRegistry {
     }
 
     fn get_value(&self, key: &HkcuKey, name: &str) -> SysResult<Option<RegValue>> {
+        // Not RegQueryValueExW: like RegSetValueExW (see `set_value`) it
+        // adjusts string data around a missing terminating NUL. Drift
+        // detection compares bytes, so a read must return exactly what is
+        // stored, and NtQueryValueKey does.
         let k = open(key, KEY_QUERY_VALUE)?;
-        let name = wide_str(name)?;
-        let mut data: Vec<u8> = Vec::new();
+        let name_w = value_name(name)?;
+        let unicode_name = name_w.unicode();
+        // KEY_VALUE_PARTIAL_INFORMATION: TitleIndex, Type, DataLength, Data.
+        const HEADER: usize = 12;
+        // u32 elements keep the buffer aligned for the header.
+        let mut buf: Vec<u32> = vec![0; 64];
         loop {
-            let mut ty: REG_VALUE_TYPE = 0;
-            let mut len = u32::try_from(data.len())
+            let size = u32::try_from(buf.len() * 4)
                 .map_err(|_| SysError::Unsupported("registry value too large".into()))?;
-            let ptr = if data.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                data.as_mut_ptr()
-            };
-            // SAFETY: `name` is NUL-terminated; `ptr` is null or points to `len`
-            // writable bytes; the other out pointers are valid.
+            let mut needed: u32 = 0;
+            // SAFETY: `k.0` is an open key handle (registry handles are NT
+            // handles); `unicode_name` points into `name_w`, which outlives the
+            // call; `buf` holds `size` writable, 4-byte aligned bytes.
             let status = unsafe {
-                RegQueryValueExW(k.0, name.as_ptr(), std::ptr::null(), &mut ty, ptr, &mut len)
+                NtQueryValueKey(
+                    k.0.cast(),
+                    &unicode_name,
+                    KeyValuePartialInformation,
+                    buf.as_mut_ptr().cast(),
+                    size,
+                    &mut needed,
+                )
             };
-            match status {
-                0 if !data.is_empty() || len == 0 => {
-                    data.truncate(len as usize);
+            match status as u32 {
+                0 => {
+                    let ty = buf[1];
+                    let len = buf[2] as usize;
+                    let bytes = as_bytes(&buf).get(HEADER..HEADER + len).ok_or_else(|| {
+                        SysError::Unsupported("registry value larger than reported".into())
+                    })?;
                     let kind = kind_from(ty)?;
-                    return Ok(Some(RegValue { kind, data }));
+                    return Ok(Some(RegValue {
+                        kind,
+                        data: bytes.to_vec(),
+                    }));
                 }
-                // First call (size query) or the value grew in between: resize.
-                0 | ERROR_MORE_DATA => data.resize(len.max(1) as usize, 0),
-                other => {
-                    return match check(other) {
-                        Err(SysError::NotFound) | Ok(()) => Ok(None),
-                        Err(e) => Err(e),
-                    };
+                // The value is larger than the buffer (or grew in between).
+                STATUS_BUFFER_OVERFLOW | STATUS_BUFFER_TOO_SMALL => {
+                    buf.resize((needed as usize).div_ceil(4).max(buf.len() + 1), 0);
                 }
+                STATUS_OBJECT_NAME_NOT_FOUND => return Ok(None),
+                _ => return Err(nt_error(status)),
             }
         }
     }
 
     fn set_value(&self, key: &HkcuKey, name: &str, value: &RegValue) -> SysResult<()> {
+        // Not RegSetValueExW: for string types it appends a NUL when the data
+        // doesn't end with one, and decides that by reading past the buffer,
+        // so the stored bytes vary from call to call (measured: a 2-byte REG_SZ
+        // came back as 4 bytes about one write in four). Values are stored
+        // exactly as given (spec 003 §3.2), so write through NtSetValueKey.
         let k = open(key, KEY_SET_VALUE)?;
-        let name = wide_str(name)?;
+        let name_w = value_name(name)?;
+        let unicode_name = name_w.unicode();
         let len = u32::try_from(value.data.len())
             .map_err(|_| SysError::Unsupported("registry value too large".into()))?;
-        // SAFETY: `name` is NUL-terminated; `data` holds `len` readable bytes.
-        check(unsafe {
-            RegSetValueExW(
-                k.0,
-                name.as_ptr(),
+        // SAFETY: `k.0` is an open key handle; `unicode_name` points into
+        // `name_w`, which outlives the call; `data` holds `len` readable bytes.
+        let status = unsafe {
+            NtSetValueKey(
+                k.0.cast(),
+                &unicode_name,
                 0,
                 kind_to(value.kind),
-                value.data.as_ptr(),
+                value.data.as_ptr().cast(),
                 len,
             )
-        })
+        };
+        if status != 0 {
+            return Err(nt_error(status));
+        }
+        Ok(())
     }
 
     fn delete_value(&self, key: &HkcuKey, name: &str) -> SysResult<()> {

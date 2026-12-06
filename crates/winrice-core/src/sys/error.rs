@@ -25,6 +25,10 @@ pub enum SysError {
     InvalidPath(String),
     #[error("not supported: {0}")]
     Unsupported(String),
+    /// A replace stopped halfway: the target is gone and its old content is at
+    /// the backup name (see [`super::Fs::replace`]). Recovery puts it back.
+    #[error("the file replace stopped halfway; the old file is at its backup name")]
+    ReplaceIncomplete,
     /// Only produced by the fake system: the process "died" at this call.
     #[error("simulated crash")]
     Crashed,

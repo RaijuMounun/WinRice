@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 pub const MAX_BLOB: u64 = 16 * 1024 * 1024;
 
 const TEMP_SUFFIX: &str = ".tmp";
+/// Where `replace` leaves a damaged blob it overwrites.
+const OLD_SUFFIX: &str = ".old";
 
 /// What `scan` found in the store folder.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -71,16 +73,17 @@ impl<'a> BlobStore<'a> {
             return Ok(hash);
         }
         ensure_dir(self.fs, &self.folder(&hash))?;
-        let temp = self
-            .folder(&hash)
-            .join(format!("{}{TEMP_SUFFIX}", hash.to_hex()));
-        // A temp file left by a crash holds unknown bytes: start over.
-        match self.fs.remove_file(&temp) {
-            Ok(()) | Err(SysError::NotFound) => {}
-            Err(e) => return Err(e.into()),
-        }
+        let folder = self.folder(&hash);
+        let temp = folder.join(format!("{}{TEMP_SUFFIX}", hash.to_hex()));
+        let old = folder.join(format!("{}{OLD_SUFFIX}", hash.to_hex()));
+        // Files left by a crash hold unknown or unwanted bytes: start over.
+        remove_if_present(self.fs, &temp)?;
+        remove_if_present(self.fs, &old)?;
         self.fs.write_new(&temp, data)?;
-        with_retry(self.clock, &self.retry, || self.fs.replace(&temp, &path))?;
+        with_retry(self.clock, &self.retry, || {
+            self.fs.replace(&temp, &path, &old)
+        })?;
+        remove_if_present(self.fs, &old)?;
         Ok(hash)
     }
 
@@ -131,6 +134,13 @@ impl<'a> BlobStore<'a> {
         }
         scan.blobs.sort();
         Ok(scan)
+    }
+}
+
+fn remove_if_present(fs: &dyn Fs, path: &Path) -> EngineResult<()> {
+    match fs.remove_file(path) {
+        Ok(()) | Err(SysError::NotFound) => Ok(()),
+        Err(e) => Err(e.into()),
     }
 }
 

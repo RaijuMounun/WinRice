@@ -42,9 +42,20 @@ pub trait Fs: std::fmt::Debug {
     fn read(&self, path: &Path) -> SysResult<Vec<u8>>;
     /// Creates `path` (it must not exist), writes `data` and flushes it to disk.
     fn write_new(&self, path: &Path, data: &[u8]) -> SysResult<()>;
-    /// Moves the file `from` to `to` in one step, replacing `to` if it exists.
-    /// Both are in the same directory.
-    fn replace(&self, from: &Path, to: &Path) -> SysResult<()>;
+    /// Moves the file `from` to `to` in one step. All three paths are in the
+    /// same directory.
+    ///
+    /// - `to` absent: `from` is renamed to `to`; `backup` is not touched.
+    /// - `to` a file: the new content takes `to`'s place and keeps its
+    ///   permissions and attributes; the old content is left at `backup`,
+    ///   which must not exist. The caller deletes `backup` when it no longer
+    ///   needs it, as a separate call.
+    ///
+    /// On error nothing changed, except [`SysError::ReplaceIncomplete`]: then
+    /// `to` is absent, its old content is at `backup` and `from` is unchanged.
+    /// A named backup is what makes every outcome recoverable: without one,
+    /// Windows can leave the old file deleted or under a name nobody knows.
+    fn replace(&self, from: &Path, to: &Path, backup: &Path) -> SysResult<()>;
     /// Deletes a file.
     fn remove_file(&self, path: &Path) -> SysResult<()>;
     /// Creates one directory; its parent must exist.

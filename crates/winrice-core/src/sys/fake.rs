@@ -80,6 +80,9 @@ struct State {
     faults: Vec<Fault>,
     now: SystemTime,
     slept: Duration,
+    /// Set while a call runs whose injected fault is
+    /// [`SysError::ReplaceIncomplete`]: `replace` then does half its work.
+    incomplete: bool,
 }
 
 /// See the module documentation.
@@ -128,6 +131,7 @@ impl FakeSystem {
                 faults: Vec::new(),
                 now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
                 slept: Duration::ZERO,
+                incomplete: false,
             }),
         }
     }
@@ -301,9 +305,14 @@ impl FakeSystem {
             if let Some(r) = f.remaining.as_mut() {
                 *r -= 1;
             }
-            return Err(f.error.clone());
+            // A half-done replace has an effect; every other fault has none.
+            if f.error != SysError::ReplaceIncomplete || op != "replace" {
+                return Err(f.error.clone());
+            }
+            s.incomplete = true;
         }
         let result = effect(&mut s);
+        s.incomplete = false;
         if s.crash == Some((n, CrashPoint::AfterEffect)) {
             s.crashed = true;
             return Err(SysError::Crashed);
@@ -380,10 +389,12 @@ impl Fs for FakeSystem {
         })
     }
 
-    fn replace(&self, from: &Path, to: &Path) -> SysResult<()> {
+    fn replace(&self, from: &Path, to: &Path, backup: &Path) -> SysResult<()> {
         let f = fold_path(from);
         let t = fold_path(to);
+        let b = fold_path(backup);
         let written = to.to_string_lossy().replace('/', "\\");
+        let written_backup = backup.to_string_lossy().replace('/', "\\");
         // Faults and the log name the target: that is the file other programs hold.
         self.call("replace", &t, true, |s| {
             match s.node(&f) {
@@ -394,9 +405,23 @@ impl Fs for FakeSystem {
             }
             s.require_parent_dir(&t)?;
             match s.node(&t) {
+                None => {
+                    let (_, node) = s.files.remove(&f).ok_or(SysError::NotFound)?;
+                    s.files.insert(t.clone(), (written, node));
+                    return Ok(());
+                }
+                Some(FakeNode::File(_)) => {}
                 Some(FakeNode::Dir) => return Err(SysError::AccessDenied),
                 Some(FakeNode::Link) => return Err(SysError::LinkRefused),
-                _ => {}
+            }
+            if s.node(&b).is_some() {
+                return Err(SysError::AlreadyExists);
+            }
+            // The old file keeps its identity under the backup name.
+            let (_, old) = s.files.remove(&t).ok_or(SysError::NotFound)?;
+            s.files.insert(b.clone(), (written_backup, old));
+            if s.incomplete {
+                return Err(SysError::ReplaceIncomplete);
             }
             let (_, node) = s.files.remove(&f).ok_or(SysError::NotFound)?;
             s.files.insert(t.clone(), (written, node));
@@ -578,10 +603,49 @@ mod tests {
         let a = root.join("a.txt");
         sys.write_new(&tmp, b"one").expect("write");
         assert_eq!(sys.write_new(&tmp, b"x"), Err(SysError::AlreadyExists));
-        sys.replace(&tmp, &a).expect("replace");
+        sys.replace(&tmp, &a, &root.join("a.old")).expect("replace");
         assert_eq!(sys.node(&tmp), Ok(Node::Absent));
         assert_eq!(sys.read(&a), Ok(b"one".to_vec()));
         assert_eq!(sys.node(&a), Ok(Node::File { size: 3 }));
+    }
+
+    #[test]
+    fn replace_keeps_the_old_file_at_the_backup_name() {
+        let (sys, root) = root();
+        let (tmp, a, bak) = (root.join("a.tmp"), root.join("a"), root.join("a.old"));
+        sys.put_file(&a, b"old");
+        sys.put_file(&tmp, b"new");
+        sys.put_file(&bak, b"taken");
+        assert_eq!(sys.replace(&tmp, &a, &bak), Err(SysError::AlreadyExists));
+        sys.remove_file(&bak).expect("free the name");
+
+        sys.replace(&tmp, &a, &bak).expect("replace");
+        assert_eq!(sys.read(&a), Ok(b"new".to_vec()));
+        assert_eq!(sys.read(&bak), Ok(b"old".to_vec()));
+        assert_eq!(sys.node(&tmp), Ok(Node::Absent));
+    }
+
+    /// The documented half-done outcome of ReplaceFileW
+    /// (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 when moving back also fails).
+    #[test]
+    fn replace_can_stop_halfway() {
+        let (sys, root) = root();
+        let (tmp, a, bak) = (root.join("a.tmp"), root.join("a"), root.join("a.old"));
+        sys.put_file(&a, b"old");
+        sys.put_file(&tmp, b"new");
+        sys.inject(
+            &a.to_string_lossy(),
+            FaultOn::Write,
+            SysError::ReplaceIncomplete,
+            Some(1),
+        );
+        assert_eq!(
+            sys.replace(&tmp, &a, &bak),
+            Err(SysError::ReplaceIncomplete)
+        );
+        assert_eq!(sys.node(&a), Ok(Node::Absent));
+        assert_eq!(sys.read(&bak), Ok(b"old".to_vec()));
+        assert_eq!(sys.read(&tmp), Ok(b"new".to_vec()));
     }
 
     #[test]
@@ -633,7 +697,10 @@ mod tests {
         assert_eq!(sys.node(&l), Ok(Node::Link));
         assert_eq!(sys.read(&l), Err(SysError::LinkRefused));
         sys.put_file(root.join("t"), b"");
-        assert_eq!(sys.replace(&root.join("t"), &l), Err(SysError::LinkRefused));
+        assert_eq!(
+            sys.replace(&root.join("t"), &l, &root.join("l.old")),
+            Err(SysError::LinkRefused)
+        );
     }
 
     #[test]
