@@ -154,7 +154,7 @@ Test count: 83 tests, all passing. 55 run against the fake system and an in-memo
 - **YASB MSI behaviour:** install, upgrade, downgrade, uninstall, and what is left behind. Runs in the Sandbox; needs the user's go-ahead to download YASB there.
 - **The Windows permission prompt for a standard (non-admin) user**, in the Sandbox.
 - **Mica and Acrylic window effects in Tauri**, once the app window exists.
-- **Sandbox baseline with the new snapshot.** The snapshot was improved in the code review but not yet re-run in the Sandbox: Windows Sandbox failed to start on 2026-12-07 (error 0x80070490). Try again after a restart.
+- **Sandbox baseline with the new snapshot.** The snapshot was improved in the code review but not yet re-run in the Sandbox: Windows Sandbox failed to start on 2026-12-07 (error 0x80070490). Priority high: it must work before M1 can close, and the two Sandbox spikes above wait for it too. Try a restart first.
 - **OneDrive placeholders.** Files that live only in the cloud until opened. WinRice already reports "this file is only in OneDrive" when it can't download one, but there is no automatic test yet. Real OneDrive needs an account sign-in and isn't wanted on the development PC for now. A possible later route without OneDrive: a small test-only cloud provider built on the same Windows API that OneDrive uses, run in the Sandbox.
 
 ### Later milestones

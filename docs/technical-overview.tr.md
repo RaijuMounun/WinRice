@@ -168,7 +168,7 @@ Test sayısı: 83 test, hepsi geçiyor. 55'i sahte sistem ve bellekteki veritaba
 - **YASB MSI davranışı:** kurma, yükseltme, düşürme, kaldırma ve geride kalanlar. Sandbox'ta çalışacak; YASB'ı orada indirmek için kullanıcının onayı gerekiyor.
 - **Standart (yönetici olmayan) bir kullanıcı için Windows izin istemi**, Sandbox'ta.
 - **Tauri'de Mica ve Acrylic pencere efektleri**, uygulama penceresi olunca.
-- **Yeni snapshot ile Sandbox temel koşusu.** Snapshot code review'da iyileştirildi ama Sandbox'ta henüz yeniden koşulmadı: 7 Aralık 2026'da Windows Sandbox açılmadı (hata 0x80070490). Yeniden başlattıktan sonra tekrar denenecek.
+- **Yeni snapshot ile Sandbox temel koşusu.** Snapshot code review'da iyileştirildi ama Sandbox'ta henüz yeniden koşulmadı: 7 Aralık 2026'da Windows Sandbox açılmadı (hata 0x80070490). Önceliği yüksek: M1 kapanmadan önce çalışması gerekiyor, yukarıdaki iki Sandbox spike'ı da onu bekliyor. Önce yeniden başlatıp denenecek.
 - **OneDrive yer tutucuları.** Bunlar açılana kadar sadece bulutta duran dosyalar. WinRice birini indiremediğinde "bu dosya sadece OneDrive'da" diyor, ama henüz otomatik test yok. Gerçek OneDrive hesapla oturum açmayı gerektiriyor ve şu an geliştirme bilgisayarında istenmiyor. İleride OneDrive'sız bir yol var: OneDrive'ın kullandığı Windows API'siyle küçük, sadece test amaçlı bir bulut sağlayıcı yazıp Sandbox'ta çalıştırmak.
 
 ### Sonraki aşamalar
