@@ -132,14 +132,14 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
   - CI now also builds the engine on Linux, as ADR 0009 requires.
 - **The Sandbox harness sees more.** Leftover links and junctions, folders it can't read, renames that only change letter case, and content changes in files held open by other programs now all show up in the diff.
 
-Test count: 83 tests, all passing. 55 run against the fake system and an in-memory database; 28 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Reading the current state and the state lock (2026-12-07).** The engine can now read what every managed file, folder and registry value holds right now, and save file contents into the store before recording them. Something it doesn't manage under a key (a folder where a file belongs, a link, an unknown registry type) is reported as such, never guessed. The state lock lets only one WinRice run at a time; Windows releases it when the program ends, even after a crash, so a stale lock can never block the next start.
+
+Test count: 93 tests, all passing. 64 run against the fake system and an in-memory database; 29 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
 ### M1, the rest: the engine itself
 
-- **Reading the current state** of every key from the real system, saving file versions into the store.
-- **The state lock**, so only one WinRice runs at a time.
 - **The journal and transactions.** Apply, with the plan hash check, the before-checks, then each step's check, action and verify. Rollback undoes completed steps in reverse.
 - **Recovery** on every start. "Needs repair" when something can't be undone, with retry, the restart hint, and "keep things as they are".
 - **Generations and retention.** The baseline, drift detection and merging, keeping 30 restore points, and pruning files that no kept point needs.

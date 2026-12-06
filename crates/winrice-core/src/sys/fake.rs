@@ -11,7 +11,7 @@
 //! Paths and names compare case-insensitively, like Windows. Clock calls are
 //! not counted: sleeping only advances the fake time.
 
-use super::{Clock, Fs, HkcuKey, Node, RegValue, Registry, SysError, SysResult};
+use super::{Clock, Fs, Held, HkcuKey, Node, RegValue, Registry, SysError, SysResult};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -85,6 +85,9 @@ struct State {
     incomplete: bool,
     /// Folded paths of files with the read-only attribute.
     read_only: BTreeSet<String>,
+    /// Folded paths held by [`Fs::hold`] → the hold's id.
+    held: BTreeMap<String, u64>,
+    next_hold: u64,
 }
 
 /// See the module documentation.
@@ -135,6 +138,8 @@ impl FakeSystem {
                 slept: Duration::ZERO,
                 incomplete: false,
                 read_only: BTreeSet::new(),
+                held: BTreeMap::new(),
+                next_hold: 0,
             }),
         }
     }
@@ -286,6 +291,8 @@ impl FakeSystem {
         let mut s = self.lock();
         s.crashed = false;
         s.crash = None;
+        // The process that held files is gone, and Windows let go of them.
+        s.held.clear();
     }
 
     pub fn has_crashed(&self) -> bool {
@@ -311,10 +318,17 @@ impl FakeSystem {
             s.crashed = true;
             return Err(SysError::Crashed);
         }
+        // A held file can't be opened for anything but its attributes.
+        if op != "node" && s.held.contains_key(target) {
+            return Err(SysError::SharingViolation);
+        }
         let fault = s.faults.iter_mut().find(|f| {
             f.target == target
                 && (f.on == FaultOn::Any || write)
                 && f.remaining.is_none_or(|r| r > 0)
+                // `node` only opens for attributes, which another program's
+                // open handle never blocks (see the `win32_fs` tests).
+                && !(op == "node" && f.error == SysError::SharingViolation)
         });
         if let Some(f) = fault {
             if let Some(r) = f.remaining.as_mut() {
@@ -506,6 +520,49 @@ impl Fs for FakeSystem {
                 })
                 .collect())
         })
+    }
+
+    fn hold(&self, path: &Path) -> SysResult<Held<'_>> {
+        let p = fold_path(path);
+        let written = path.to_string_lossy().replace('/', "\\");
+        let id = self.call("hold", &p, true, |s| {
+            match s.node(&p) {
+                Some(FakeNode::File(_)) => {}
+                None => {
+                    s.require_parent_dir(&p)?;
+                    s.files
+                        .insert(p.clone(), (written, FakeNode::File(Vec::new())));
+                }
+                Some(FakeNode::Dir) => return Err(SysError::AccessDenied),
+                Some(FakeNode::Link) => return Err(SysError::LinkRefused),
+            }
+            s.next_hold += 1;
+            let id = s.next_hold;
+            s.held.insert(p.clone(), id);
+            Ok(id)
+        })?;
+        Ok(Held::new(FakeHold {
+            sys: self,
+            path: p,
+            id,
+        }))
+    }
+}
+
+/// Lets go of a fake hold when dropped, unless a restart already did.
+#[derive(Debug)]
+struct FakeHold<'a> {
+    sys: &'a FakeSystem,
+    path: String,
+    id: u64,
+}
+
+impl Drop for FakeHold<'_> {
+    fn drop(&mut self) {
+        let mut s = self.sys.lock();
+        if s.held.get(&self.path) == Some(&self.id) {
+            s.held.remove(&self.path);
+        }
     }
 }
 

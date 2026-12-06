@@ -20,6 +20,13 @@ pub enum EngineError {
     Corrupt(Hash),
     #[error("file is too large ({size} bytes, limit {limit})")]
     TooLarge { size: u64, limit: u64 },
+    /// A resource holds something WinRice doesn't manage under its key, such
+    /// as a folder where a file belongs. Never equal to any expected state.
+    #[error("{key} is {found}, which WinRice does not manage there")]
+    Foreign { key: String, found: String },
+    /// Another WinRice (the app or the CLI) holds the state lock.
+    #[error("another WinRice is running; close it and try again")]
+    Busy,
 }
 
 pub type EngineResult<T> = Result<T, EngineError>;

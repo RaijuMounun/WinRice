@@ -185,6 +185,34 @@ fn read_only_files_are_kept(b: &dyn Backend) {
     assert_eq!(fs.node(&root.join("ro.old")), Ok(Node::Absent));
 }
 
+fn hold_is_exclusive(b: &dyn Backend) {
+    let (fs, root) = (b.fs(), b.root());
+    let lock = root.join("lock");
+    let held = fs.hold(&lock).expect("hold creates the file");
+    assert_eq!(
+        fs.node(&lock),
+        Ok(Node::File { size: 0 }),
+        "attributes still readable"
+    );
+    assert_eq!(fs.read(&lock), Err(SysError::SharingViolation));
+    assert_eq!(fs.hold(&lock).map(|_| ()), Err(SysError::SharingViolation));
+    assert_eq!(fs.remove_file(&lock), Err(SysError::SharingViolation));
+    drop(held);
+    assert_eq!(fs.read(&lock), Ok(Vec::new()), "free again, file kept");
+    let again = fs.hold(&lock).expect("an existing file can be held");
+    drop(again);
+
+    let (dir, link) = (root.join("d"), root.join("l"));
+    fs.create_dir(&dir).expect("dir");
+    b.make_link(&link, &dir);
+    assert_eq!(fs.hold(&link).map(|_| ()), Err(SysError::LinkRefused));
+    assert_eq!(fs.hold(&dir).map(|_| ()), Err(SysError::AccessDenied));
+    assert_eq!(
+        fs.hold(&root.join("missing").join("lock")).map(|_| ()),
+        Err(SysError::NotFound)
+    );
+}
+
 fn remove_file_cases(b: &dyn Backend) {
     let (fs, root) = (b.fs(), b.root());
     let f = root.join("f");
@@ -277,6 +305,7 @@ contract!(
     replace_refuses_folders_and_links,
     read_only_files_are_kept,
     remove_file_cases,
+    hold_is_exclusive,
     directories,
     names_ignore_case_like_windows,
     long_paths,

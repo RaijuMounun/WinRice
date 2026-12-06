@@ -146,14 +146,14 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
   - CI, ADR 0009'un istediği gibi motoru Linux'ta da derliyor.
 - **Sandbox düzeneği daha çok şey görüyor.** Geride kalan link ve junction'lar, okunamayan klasörler, sadece harf büyüklüğünü değiştiren yeniden adlandırmalar ve başka programların açık tuttuğu dosyalardaki içerik değişiklikleri artık farkta görünüyor.
 
-Test sayısı: 83 test, hepsi geçiyor. 55'i sahte sistem ve bellekteki veritabanıyla, 28'i gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Mevcut durumu okuma ve durum kilidi (2026-12-07).** Motor artık yönettiği her dosyanın, klasörün ve kayıt defteri değerinin şu anki halini okuyabiliyor; dosya içeriklerini kaydetmeden önce depoya alıyor. Bir anahtarın altında yönetmediği bir şey bulursa (dosya olması gereken yerde klasör, bir link, bilinmeyen bir kayıt türü) bunu tahmin etmiyor, olduğu gibi bildiriyor. Durum kilidi aynı anda tek bir WinRice çalışmasını sağlıyor; program kapanınca, çökse bile, Windows kilidi bırakıyor, yani eski bir kilit sonraki açılışı asla engelleyemiyor.
+
+Test sayısı: 93 test, hepsi geçiyor. 64'ü sahte sistem ve bellekteki veritabanıyla, 29'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
 ### M1'in geri kalanı: motorun kendisi
 
-- **Mevcut durumun okunması:** her anahtarın gerçek sistemdeki durumu okunacak, dosya sürümleri depoya kaydedilecek.
-- **Durum kilidi:** tek bir WinRice çalışabilsin diye.
 - **Günlük ve işlemler.** Plan hash'i kontrolü, ön kontroller, ardından her adımın kontrolü, işi ve doğrulaması. Geri almada tamamlanan adımlar ters sırayla geri alınıyor.
 - **Kurtarma**, her başlangıçta. Geri alınamayan bir şey olursa "onarım gerekiyor" durumu: tekrar deneme, yeniden başlatma önerisi ve "her şeyi şu anki haliyle bırak".
 - **Nesiller ve saklama.** Başlangıç durumu (baseline), sapma tespiti ve birleştirme, 30 geri dönüş noktasının saklanması ve hiçbir noktanın ihtiyaç duymadığı dosyaların temizlenmesi.

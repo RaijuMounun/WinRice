@@ -4,6 +4,8 @@
 pub mod db;
 mod error;
 pub mod hash;
+pub mod lock;
+pub mod observe;
 pub mod plan;
 pub mod resource;
 pub mod store;

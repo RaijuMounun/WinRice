@@ -91,6 +91,29 @@ pub trait Fs: std::fmt::Debug {
     fn remove_dir(&self, path: &Path) -> SysResult<()>;
     /// The names of the entries in a directory, in no particular order.
     fn list_dir(&self, path: &Path) -> SysResult<Vec<String>>;
+    /// Opens the file `path` (created empty when missing; its parent must
+    /// exist) and holds it so that no other handle can read, write or delete
+    /// it until the returned [`Held`] is dropped. The operating system lets go
+    /// when the process ends, crashes included, so a lock never outlives its
+    /// owner. A file someone else holds gives [`SysError::SharingViolation`];
+    /// a link is refused.
+    fn hold(&self, path: &Path) -> SysResult<Held<'_>>;
+}
+
+/// A file held by [`Fs::hold`]; dropping it lets go.
+#[derive(Debug)]
+pub struct Held<'a> {
+    /// Only kept for its `Drop`.
+    _inner: Box<dyn std::fmt::Debug + 'a>,
+}
+
+impl<'a> Held<'a> {
+    /// `inner` lets go of the file when it is dropped.
+    pub fn new(inner: impl std::fmt::Debug + 'a) -> Self {
+        Self {
+            _inner: Box::new(inner),
+        }
+    }
 }
 
 /// A key under `HKEY_CURRENT_USER`. Other hives can't be expressed, so the

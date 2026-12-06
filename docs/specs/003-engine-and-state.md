@@ -57,7 +57,7 @@ Rules:
 <state>\winrice.db        SQLite (WAL, synchronous=FULL), schema below
 <state>\store\ab\cd…      blobs named by SHA-256 (first two hex chars as folder)
 <state>\logs\             tracing output, size-capped (privacy decision)
-<state>\lock              exclusive lock while WinRice runs (single instance)
+<state>\lock              exclusive lock while WinRice runs (single instance): held open with no sharing, so Windows releases it when the process ends, crashes included
 ```
 
 ### 5.1 Tables (schema version 1)

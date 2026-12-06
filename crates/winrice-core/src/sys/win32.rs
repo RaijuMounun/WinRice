@@ -3,7 +3,7 @@
 
 #![allow(unsafe_code)]
 
-use super::{Fs, Node, SysError, SysResult};
+use super::{Fs, Held, Node, SysError, SysResult};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -308,6 +308,30 @@ impl Fs for WinFs {
             names.push(name);
         }
         Ok(names)
+    }
+
+    fn hold(&self, path: &Path) -> SysResult<Held<'_>> {
+        // A junction to a folder would only fail with ACCESS_DENIED below;
+        // name it for what it is. The tag check after opening covers a link
+        // made in between.
+        if self.node(path)? == Node::Link {
+            return Err(SysError::LinkRefused);
+        }
+        // Share mode 0: every other open that reads, writes or deletes fails
+        // with a sharing violation while this handle lives. Attribute-only
+        // opens (`node`) still work.
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(map_io)?;
+        if reparse_tag(&file)? & NAME_SURROGATE_BIT != 0 {
+            return Err(SysError::LinkRefused);
+        }
+        Ok(Held::new(file))
     }
 }
 
