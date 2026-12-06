@@ -67,8 +67,12 @@ impl<'a> BlobStore<'a> {
         }
         let hash = Hash::of(data);
         let path = self.path_of(&hash);
+        // An existing blob is trusted only after its content is checked: a
+        // damaged one of the same size must be repaired here, not found later
+        // when a restore needs it. Content of another size can't match.
         if let Node::File { size: s } = self.fs.node(&path)?
             && s == size
+            && self.fs.read(&path).is_ok_and(|d| Hash::of(&d) == hash)
         {
             return Ok(hash);
         }
@@ -181,7 +185,11 @@ mod tests {
         assert_eq!(store.get(&h).expect("get"), b"hello");
         let calls = sys.calls();
         assert_eq!(store.put(b"hello").expect("again"), h);
-        assert_eq!(sys.calls() - calls, 1, "second put only checks it exists");
+        assert_eq!(
+            sys.calls() - calls,
+            2,
+            "second put only checks it is there and whole"
+        );
         assert_eq!(
             store.path_of(&h),
             root.join(&h.to_hex()[..2]).join(h.to_hex())
@@ -197,6 +205,22 @@ mod tests {
         assert!(matches!(store.get(&h), Err(EngineError::Corrupt(x)) if x == h));
     }
 
+    /// Review finding 7: a damaged blob of the right size is repaired by the
+    /// next put of that content, not trusted by its size.
+    #[test]
+    fn put_repairs_a_damaged_blob() {
+        let (sys, root) = setup();
+        let store = BlobStore::open(&sys, &sys, &root).expect("open");
+        let h = store.put(b"good").expect("put");
+        sys.put_file(store.path_of(&h), b"evil");
+        assert_eq!(store.put(b"good").expect("put again"), h);
+        assert_eq!(store.get(&h).expect("repaired"), b"good");
+        assert!(
+            store.scan().expect("scan").stray.is_empty(),
+            "no backup left"
+        );
+    }
+
     #[test]
     fn refuses_oversize() {
         let (sys, root) = setup();
@@ -205,39 +229,61 @@ mod tests {
         assert!(matches!(store.put(&big), Err(EngineError::TooLarge { .. })));
     }
 
-    /// Crash at every call of a put, before and after its effect: afterwards
-    /// the blob is either complete under its name or absent (a leftover temp
-    /// file is allowed and is cleaned by the next put or by pruning).
+    /// Crash at every call of a put, before and after its effect, both for a
+    /// new blob and for one that repairs a damaged blob: afterwards the blob
+    /// is either complete under its name or absent or still the damaged one
+    /// (leftover temp and backup files are allowed; the next put or pruning
+    /// cleans them).
     #[test]
     fn put_is_crash_safe_at_every_call() {
-        let probe = {
+        let h = Hash::of(b"payload");
+        let fresh = |damaged: bool| {
             let (sys, root) = setup();
-            let store = BlobStore::open(&sys, &sys, &root).expect("open");
-            let before = sys.calls();
-            store.put(b"payload").expect("put");
-            sys.calls() - before
+            let store_root = root.clone();
+            if damaged {
+                let path = BlobStore::open(&sys, &sys, &store_root)
+                    .expect("open")
+                    .path_of(&h);
+                sys.add_dir_all(path.parent().expect("folder"));
+                sys.put_file(&path, b"PAYLOAD");
+            }
+            (sys, root)
         };
-        assert!(probe >= 4);
-        for k in 1..=probe {
-            for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
-                let (sys, root) = setup();
+        for damaged in [false, true] {
+            let probe = {
+                let (sys, root) = fresh(damaged);
                 let store = BlobStore::open(&sys, &sys, &root).expect("open");
-                sys.crash_at(k, point);
-                let r = store.put(b"payload");
-                sys.restart();
-                let h = Hash::of(b"payload");
-                match r {
-                    Ok(_) => assert_eq!(store.get(&h).expect("stored"), b"payload"),
-                    Err(_) => {
-                        if store.contains(&h).expect("node") {
-                            assert_eq!(store.get(&h).expect("whole"), b"payload", "k={k}");
-                        }
+                let before = sys.calls();
+                store.put(b"payload").expect("put");
+                sys.calls() - before
+            };
+            assert!(probe >= 4);
+            for k in 1..=probe {
+                for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+                    let (sys, root) = fresh(damaged);
+                    let store = BlobStore::open(&sys, &sys, &root).expect("open");
+                    sys.crash_at(k, point);
+                    let r = store.put(b"payload");
+                    sys.restart();
+                    let at = format!("damaged={damaged} k={k} {point:?}");
+                    if r.is_ok() {
+                        assert_eq!(store.get(&h).expect("stored"), b"payload", "{at}");
+                    } else if store.contains(&h).expect("node") {
+                        let data = sys.read(&store.path_of(&h)).expect("read");
+                        assert!(data == b"payload" || data == b"PAYLOAD", "{at}");
+                    }
+                    // Retrying after the restart always ends with the blob stored.
+                    assert_eq!(store.put(b"payload").expect("retry"), h, "{at}");
+                    assert_eq!(store.get(&h).expect("get"), b"payload", "{at}");
+                    // Only this blob's own temp or backup file may be left,
+                    // and scan reports it for pruning.
+                    for stray in store.scan().expect("scan").stray {
+                        let name = stray.file_name().expect("name").to_string_lossy();
+                        let own = [TEMP_SUFFIX, OLD_SUFFIX]
+                            .map(|suffix| format!("{}{suffix}", h.to_hex()));
+                        assert!(own.contains(&name.into_owned()), "{at}: {stray:?}");
                     }
                 }
-                // Retrying after the restart always ends with the blob stored.
-                assert_eq!(store.put(b"payload").expect("retry"), h, "k={k} {point:?}");
-                assert_eq!(store.get(&h).expect("get"), b"payload");
-                assert!(store.scan().expect("scan").stray.is_empty(), "k={k}");
             }
         }
     }
