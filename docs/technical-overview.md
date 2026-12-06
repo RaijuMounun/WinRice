@@ -1,0 +1,135 @@
+# WinRice: technical overview
+
+Status on 2026-12-06. What is done, and what is left. The details live in the linked documents; this page is the map.
+
+## What WinRice is
+
+WinRice installs and themes Windows ricing tools, starting with YASB, from theme packs shared as git repositories. The core promise: applying, switching or removing a theme never breaks your setup and leaves nothing behind. Every change can be undone, back to "Before WinRice".
+
+The positioning is "make Windows yours, safely". WinRice behaves like a Windows app (dialogs, permissions, uninstall) but has its own look. Its accent colour follows the active theme.
+
+## How it works, in one page
+
+1. **A theme pack** is a git repository with a manifest and the files for one or more parts (bar config, styles, wallpaper, fonts). Spec 001 defines the format.
+2. **The validator** reads the pack and decides what may be installed. YASB configs can run commands, so command-running widgets are stripped unless the user explicitly agrees in a native dialog. WinRice never installs the pack's raw files: it writes its own clean copy of the YAML and CSS. This blocks tricks that hide a command from the checker.
+3. **A plan** is computed: the exact list of steps (write this file, set this registry value, create this folder). The user sees it before anything happens, and the apply request must carry the plan's hash, so what runs is exactly what was shown.
+4. **A transaction** runs the plan:
+   - Each step first checks that the thing is still as the plan expected. If it isn't, that is a conflict.
+   - The step then acts, then reads the result back and verifies it.
+   - A journal written before the first step lets WinRice finish or undo the work after a crash or power loss.
+5. **Generations** are full snapshots of everything WinRice manages, numbered in order. Undo means "make the system match generation N", which itself becomes a new generation, so history only grows. Generation 0 is "Before WinRice".
+6. **The store** keeps every file version WinRice ever wrote or replaced, named by its SHA-256 hash. Because of that, any restore point can be rebuilt offline.
+7. **Drift.** If the user edits a managed file by hand, WinRice notices it, saves that version as a "manual changes" point and never silently overwrites it.
+
+## Done
+
+### Pre-production: the design, written before any code
+
+- **Vision and scope** (`docs/vision.md`):
+  - v1 covers YASB, wallpaper and fonts.
+  - Later ideas are recorded: game mode for hotkeys, an MCP server, more tools.
+- **Spec 001, theme pack format.** The manifest, parts and variants. Six validation layers. The command rules: which YASB keys can run programs, and what happens to them. The residue contract: what each operation may leave behind and what it must clean up.
+- **Spec 002, UX flows.** Every screen flow, F1 to F12: discover, install plan and consent, applying, undo, history, settings, the update flow, uninstall, and "needs repair". Spec 002 also sets the visual direction.
+- **Spec 003, engine and state format.** Resources, step kinds, the SQLite tables, apply, recovery, drift, retention, and the developer CLI. It also covers a last-resort way out of "needs repair": restart, then "keep things as they are", which saves the current state as a manual-changes point and lifts the block without deleting anything.
+- **Ten architecture decision records** (`docs/adr/`):
+
+  | ADR | Decision |
+  | :- | :- |
+  | 0001 | Tauri 2 (Rust backend, system WebView). |
+  | 0002 | Svelte 5 for the UI. |
+  | 0003 | Transactions, generations, the content store, drift, and file replacement rules. |
+  | 0004 | YASB is installed from its official MSI, pinned by version and checksum. |
+  | 0005 | Packs are fetched as GitHub archives by full commit hash. |
+  | 0006 | Performance budget (cold start, validation time). |
+  | 0007 | The trust boundary: the UI never sends paths or commands, only references to plans the backend holds, and the WebView is locked down. |
+  | 0008 | Distribution: per-user installer; signing through SignPath Foundation; signed offline updates; an uninstall that asks "go back to Before WinRice and delete everything" (default) or "keep for reinstall". |
+  | 0009 | Code layout and the eight test levels. |
+  | 0010 | SQLite for state, a strict YAML parser that refuses anchors and tags, a real CSS tokenizer, generated IPC types, and local-only logs. |
+- **Reviews.** A full review of all specs and ADRs found gaps and contradictions; every finding was resolved and recorded (`docs/reviews/`). A second pass recovered ideas that were discussed but never written down.
+- **Policy:**
+  - Licence: MIT OR Apache-2.0.
+  - No telemetry, local logs only, plus a "copy diagnostic info" button.
+  - The developer CLI is in v1; the MCP server comes later.
+- **A clickable prototype** of the app (a Claude design canvas). It is the working direction, not the final look. To keep the look easy to change, the UI will be built from design tokens and a few own components, so a new design doesn't mean a rewrite.
+
+### M0: clean start
+
+- **New project skeleton:**
+  - One `winrice-core` library holds all logic: engine, packs, fetching, and system access.
+  - `winrice-cli` is the developer tool.
+  - The Tauri app is a thin shell.
+  - The old scaffold was removed completely.
+- **Guard rails, checked by CI on Windows for every push:**
+  - Formatting and lints, with `unsafe` code allowed in one module only.
+  - Tests.
+  - A dependency licence and vulnerability check.
+  - Svelte 5 syntax only.
+  - No locale-unaware upper- and lower-case conversion in the UI. This matters for Turkish: "i" becomes "İ".
+  - Pinned toolchain and pinned CI actions.
+- **Windows Sandbox test harness** (`tools/sandbox/`):
+  - It takes a snapshot of the user profile and HKCU, runs a scenario, takes another snapshot, and reports every difference that isn't on an allowlist. This is how "leaves nothing behind" gets proven.
+  - Findings from the first runs: Windows itself changes about 100 things in the first minute after logon, including the taskbar size values that YASB also touches. Instead of hiding that noise in the allowlist, the harness now waits two minutes before the first snapshot. An empty scenario now produces zero differences, with a single narrow allowlist entry (the registry hive's own log file).
+- **GitHub download spike:** downloading a repository archive by full commit hash from GitHub's download host doesn't count against the API rate limit. The API's own archive endpoint does count.
+
+### M1 so far: the system layer
+
+All system access goes through three small interfaces: files, the HKCU registry, and a clock. The engine never calls Windows directly. This gives two implementations of everything.
+
+**The fake system, for tests.** An in-memory Windows that:
+- counts every system call;
+- can "crash" at any call, before or after that call took effect;
+- can make one file or registry key fail with "in use", "access denied" and similar errors, a few times or permanently;
+- can compare its whole state before and after.
+
+This makes the key test possible: run a theme change, crash it at every single step in turn, restart, and check that the system is exactly as before or exactly as after, never half-changed.
+
+**The real system, on Windows.** What tests on a real disk found and fixed:
+- **Files are written safely.** New content goes to a temporary file next to the target, is forced to disk, and then takes the target's place in one step. A crash leaves either the old file or the new one, never a mix.
+- **Antivirus locks are waited out, not mistaken for permission errors.** When another program (antivirus, search indexer) has a file open, Windows reports "access denied" instead of "file in use". WinRice now checks which of the two it really is. A lock is retried for up to 10 seconds with growing pauses; a real permission problem stops at once.
+- **Read-only files are respected.** Rust's standard delete function silently deletes read-only files on Windows. WinRice refuses them, the same way it refuses to overwrite them: a user who made a file read-only meant to protect it.
+- **File permissions and attributes are kept.** Replacing a file by simply moving the new one into place drops the old file's permission entries (measured). WinRice uses Windows' "replace file" operation instead, which carries the permissions and attributes (for example "hidden") over to the new content.
+- **Links are never followed.** Symbolic links and junctions are reported as such and refused, so a theme can't trick WinRice into writing somewhere else.
+- **The registry is handled exactly.** Only HKCU can even be expressed in the code, so other hives are out of reach by construction. Keys are created one level at a time and deleted only when empty, never as a whole tree. Values are stored as raw bytes, so something like `%LOCALAPPDATA%` is kept as written, never expanded.
+
+Test count: 30 tests, all passing. 16 run against the fake system; 14 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+
+## To do
+
+### M1, the rest: the engine itself
+
+- **State on disk:**
+  - The SQLite database, in WAL mode with full sync.
+  - The content store: every blob is written and flushed before any row points to it.
+  - The state lock, which allows a single instance.
+- **The journal and transactions.** Apply, with the plan hash check, the before-checks, then each step's check, action and verify. Rollback undoes completed steps in reverse.
+- **Recovery** on every start. "Needs repair" when something can't be undone, with retry, the restart hint, and "keep things as they are".
+- **Generations and retention.** The baseline, drift detection and merging, keeping 30 restore points, and pruning files that no kept point needs.
+- **The developer CLI:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor` and `resolve`, all with JSON output.
+- **Tests:**
+  - crash at every system call, for every fixture plan;
+  - random sequences of apply, rollback, drift and prune that must keep the invariants;
+  - a Sandbox run that writes and rolls back, then shows an empty diff.
+
+### M0, still open (they feed later milestones, not the engine)
+
+- **YASB MSI behaviour:** install, upgrade, downgrade, uninstall, and what is left behind. Runs in the Sandbox; needs the user's go-ahead to download YASB there.
+- **The Windows permission prompt for a standard (non-admin) user**, in the Sandbox.
+- **Mica and Acrylic window effects in Tauri**, once the app window exists.
+- **OneDrive placeholders.** Files that live only in the cloud until opened. WinRice already reports "this file is only in OneDrive" when it can't download one, but there is no automatic test yet. Real OneDrive needs an account sign-in and isn't wanted on the development PC for now. A possible later route without OneDrive: a small test-only cloud provider built on the same Windows API that OneDrive uses, run in the Sandbox.
+
+### Later milestones
+
+| Milestone | Goal |
+| :- | :- |
+| **M2** Packs and the validator | Read any pack and say exactly what would be installed. Every validation rule has a fixture pack. Parsers are fuzzed. Validation takes under 200 ms. |
+| **M3** YASB end to end | The first real theme apply from a local folder: stop YASB, write, start, check it is healthy, roll back if not. Also wallpaper, fonts, installing YASB through its MSI with elevation, and the command consent dialog. |
+| **M4** Fetching and links | Packs from GitHub links, `winrice://` links, pack updates shown as a plan, repo-hijack checks. |
+| **M5** The app | The Svelte UI for every flow, Turkish and English, keyboard and screen-reader support, cold start under 1.5 s, and a browser mode against a fake backend. |
+| **M6** Distribution | The installer, the uninstall question, the signed updater, a privacy statement, and the first public preview, followed by the SignPath signing application. |
+| **M7** YASB gallery import | Bring in themes from YASB's own gallery; they also become a large real-world test set. |
+| **M8** Polish and v1.0 | The accent that follows the theme, the performance benchmark, a signed release, and winget. |
+
+### Open questions, not blocking
+
+- **Monetization.** WinRice stays open source. Options were noted but nothing is decided (decision log, Open 7).
+- **Visual direction.** 2–3 alternative designs to compare with the prototype before M5.

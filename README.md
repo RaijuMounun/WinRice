@@ -6,6 +6,7 @@ WinRice installs and themes Windows ricing tools (YASB first) from theme packs s
 
 **Status:** early development. Nothing is ready to install yet. The design is written down first:
 
+- [Technical overview: done and to do](docs/technical-overview.md)
 - [Vision and v1 scope](docs/vision.md)
 - [Milestone plan](docs/milestones.md)
 - [Theme pack format](docs/specs/001-theme-pack-format.md) and [UX flows](docs/specs/002-ux-flows.md)
