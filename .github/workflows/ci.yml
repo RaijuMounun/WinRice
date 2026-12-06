@@ -34,6 +34,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  # winrice-core must keep building off Windows, for fuzzing the pack parsers
+  # (ADR 0009 level 6). Runs every test that doesn't need Windows: the engine
+  # against the fake system, the database, the store and the pack code.
+  core-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy -p winrice-core --all-targets --locked -- -D warnings
+      - run: cargo test -p winrice-core --locked
+
   frontend:
     runs-on: windows-latest
     steps:

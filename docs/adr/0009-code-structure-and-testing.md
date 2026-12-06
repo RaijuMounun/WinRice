@@ -52,7 +52,7 @@ frontend (Svelte, ADR 0002) talks only to src-tauri's typed commands (ADR 0007)
 8. **Frontend:** `svelte-check` and `eslint-plugin-svelte` (ADR 0002), component tests with Vitest for logic-bearing components (plan screen, consent choice), and an IPC contract test that each command rejects unknown or out-of-range input (ADR 0007).
 
 ### Continuous integration
-- GitHub Actions on `windows-latest`, on every push and pull request: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace --locked`, `cargo deny` (licences compatible with MIT OR Apache-2.0, known vulnerabilities), frontend lint, `svelte-check`, Vitest, and a release build. A small `ubuntu-latest` job builds `winrice-core` and runs the `pack` tests, which keeps it buildable for fuzzing. A red build blocks merging.
+- GitHub Actions on `windows-latest`, on every push and pull request: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace --locked`, `cargo deny` (licences compatible with MIT OR Apache-2.0, known vulnerabilities), frontend lint, `svelte-check`, Vitest, and a release build. A small `ubuntu-latest` job builds `winrice-core`, lints it and runs every test that doesn't need Windows (the engine against the fake system, the database, the store, the `pack` code), which keeps it buildable for fuzzing. A red build blocks merging.
 - The benchmark (ADR 0006) and Sandbox end-to-end run before releases, not on every push.
 - Tests never touch the developer's real profile, registry or wallpaper; a test that needs the real system runs only in Sandbox or CI.
 
