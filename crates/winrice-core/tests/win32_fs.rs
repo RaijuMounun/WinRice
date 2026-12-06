@@ -187,3 +187,52 @@ fn remove_of_a_held_file_is_a_sharing_violation() {
     drop(held);
     assert_eq!(r, Err(SysError::SharingViolation));
 }
+
+fn icacls(path: &Path, args: &[&str]) -> String {
+    let out = Command::new("icacls")
+        .arg(path)
+        .args(args)
+        .output()
+        .expect("icacls runs");
+    assert!(out.status.success(), "icacls {args:?} failed");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn replace_keeps_explicit_acl_entries() {
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    // An explicit (not inherited) entry, by SID so the test works in any language:
+    // S-1-5-32-546 is the built-in Guests group.
+    icacls(&target, &["/grant", "*S-1-5-32-546:(R)"]);
+    let before = icacls(&target, &[]);
+    assert!(before.contains("(R)"), "entry was added: {before}");
+
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+    WinFs.replace(&tmp, &target).expect("replace");
+    assert_eq!(WinFs.read(&target), Ok(b"new".to_vec()));
+    assert_eq!(icacls(&target, &[]), before, "same ACL after replace");
+}
+
+#[test]
+fn replace_keeps_the_hidden_attribute() {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    let dir = temp();
+    let target = dir.path().join("t");
+    let tmp = dir.path().join("t.tmp");
+    std::fs::write(&target, b"old").expect("write");
+    let ok = Command::new("attrib")
+        .arg("+h")
+        .arg(&target)
+        .status()
+        .expect("attrib runs");
+    assert!(ok.success());
+
+    WinFs.write_new(&tmp, b"new").expect("write temp");
+    WinFs.replace(&tmp, &target).expect("replace");
+    let attrs = std::fs::metadata(&target).expect("meta").file_attributes();
+    assert_ne!(attrs & HIDDEN, 0, "still hidden");
+}
