@@ -41,7 +41,9 @@ CREATE TABLE active (
 
 CREATE TABLE journal (
     txn            INTEGER PRIMARY KEY AUTOINCREMENT,
-    target_seq     INTEGER REFERENCES generations (seq),
+    -- Pruning may delete a finished transaction's target generation; the
+    -- journal row stays as history. An open one's target is kept (trigger below).
+    target_seq     INTEGER REFERENCES generations (seq) ON DELETE SET NULL,
     gen_kind       TEXT    NOT NULL CHECK (gen_kind IN ('baseline', 'apply', 'restore', 'drift', 'remove')),
     gen_label_key  TEXT    NOT NULL,
     gen_label_args TEXT    NOT NULL DEFAULT '{}',
@@ -51,6 +53,16 @@ CREATE TABLE journal (
     retries        INTEGER NOT NULL DEFAULT 0,
     resolution     TEXT    CHECK (resolution IS NULL OR resolution = 'keep_as_is')
 ) STRICT;
+
+CREATE TRIGGER keep_open_journal_target
+BEFORE DELETE ON generations
+WHEN EXISTS (
+    SELECT 1 FROM journal
+    WHERE target_seq = OLD.seq AND status IN ('pending', 'needs_repair')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'generation is the target of an open transaction');
+END;
 
 CREATE TABLE journal_steps (
     txn          INTEGER NOT NULL REFERENCES journal (txn) ON DELETE CASCADE,
@@ -248,6 +260,50 @@ mod tests {
             )
             .is_err(),
             "STRICT rejects the wrong type"
+        );
+    }
+
+    /// Retention deletes old generations. A finished transaction that
+    /// targeted one must not block that (review finding 4); an open one must.
+    #[test]
+    fn pruning_a_journal_target() {
+        let conn = open_in_memory().expect("open");
+        let generation = || -> i64 {
+            conn.execute(
+                "INSERT INTO generations (kind, label_key, created_at) VALUES ('apply', 'x', 0)",
+                [],
+            )
+            .expect("generation");
+            conn.last_insert_rowid()
+        };
+        let journal = |seq: i64, status: &str| {
+            conn.execute(
+                "INSERT INTO journal (target_seq, gen_kind, gen_label_key, plan_hash, status, started_at)
+                 VALUES (?1, 'apply', 'x', 'h', ?2, 0)",
+                rusqlite::params![seq, status],
+            )
+            .expect("journal");
+            conn.last_insert_rowid()
+        };
+        let (old, open_target) = (generation(), generation());
+        let done = journal(old, "committed");
+        journal(open_target, "pending");
+
+        conn.execute("DELETE FROM generations WHERE seq = ?1", [old])
+            .expect("a finished transaction doesn't block pruning");
+        let target: Option<i64> = conn
+            .query_row(
+                "SELECT target_seq FROM journal WHERE txn = ?1",
+                [done],
+                |r| r.get(0),
+            )
+            .expect("journal row kept");
+        assert_eq!(target, None);
+
+        assert!(
+            conn.execute("DELETE FROM generations WHERE seq = ?1", [open_target])
+                .is_err(),
+            "an open transaction's target is kept"
         );
     }
 }
