@@ -292,3 +292,32 @@ fn replace_keeps_the_hidden_attribute() {
     let attrs = std::fs::metadata(&target).expect("meta").file_attributes();
     assert_ne!(attrs & HIDDEN, 0, "still hidden");
 }
+
+/// A junction in a folder on the way to a managed file is refused on the
+/// real file system too (review finding 5).
+#[test]
+fn resolve_refuses_a_junction_on_the_way() {
+    use winrice_core::engine::resource::{ResourceKey, Roots};
+    let dir = temp();
+    let roaming = dir.path().join("Roaming");
+    let elsewhere = dir.path().join("dotfiles");
+    std::fs::create_dir(&roaming).expect("dir");
+    std::fs::create_dir(&elsewhere).expect("dir");
+    assert!(
+        mklink_junction(&roaming.join("yasb"), &elsewhere),
+        "mklink /J failed"
+    );
+
+    let roots = Roots {
+        profile: dir.path().to_path_buf(),
+        roaming_app_data: roaming,
+        local_app_data: dir.path().to_path_buf(),
+        state: dir.path().to_path_buf(),
+    };
+    let k = ResourceKey::parse(r"file:{RoamingAppData}\yasb\config.yaml").expect("key");
+    assert_eq!(
+        roots.resolve(&WinFs, k.path().expect("path")),
+        Err(SysError::LinkRefused)
+    );
+    std::fs::remove_dir(dir.path().join(r"Roaming\yasb")).expect("remove junction");
+}

@@ -7,7 +7,7 @@
 //! Keys compare case-insensitively, like Windows.
 
 use super::hash::Hash;
-use crate::sys::{HkcuKey, RegKind, RegValue};
+use crate::sys::{Fs, HkcuKey, Node, RegKind, RegValue, SysError, SysResult};
 use std::cmp::Ordering;
 use std::fmt;
 use std::path::PathBuf;
@@ -60,14 +60,46 @@ impl Roots {
         }
     }
 
-    /// The real path of a managed path. Every part was checked when the
-    /// `VPath` was made, so the result stays under the token's folder.
-    pub fn resolve(&self, path: &VPath) -> PathBuf {
+    /// The real path of a managed path, as text only. Every part was checked
+    /// when the `VPath` was made, so the text stays under the token's folder,
+    /// but a junction in a folder on the way could still lead elsewhere:
+    /// anything that acts on the path uses [`Self::resolve`].
+    pub fn join(&self, path: &VPath) -> PathBuf {
         let mut p = self.get(path.token).clone();
         for part in &path.parts {
             p.push(part);
         }
         p
+    }
+
+    /// The real path of a managed path, after checking that no folder between
+    /// the token's folder and the last part is a link (ADR 0003 §6). The last
+    /// part itself is checked by every [`Fs`] call. Without this, a junction
+    /// such as `%APPDATA%\yasb` pointing into a dotfiles repository would
+    /// send writes there.
+    ///
+    /// The token's folder itself is trusted: Windows folder redirection moves
+    /// known folders on purpose. A link made between this check and the write
+    /// is not caught; making one needs the same rights as editing the files.
+    pub fn resolve(&self, fs: &dyn Fs, path: &VPath) -> SysResult<PathBuf> {
+        let mut p = self.get(path.token).clone();
+        let folders = path.parts.len().saturating_sub(1);
+        let mut checking = true;
+        for (i, part) in path.parts.iter().enumerate() {
+            p.push(part);
+            if !checking || i == folders {
+                continue;
+            }
+            match fs.node(&p)? {
+                Node::Dir => {}
+                // Nothing exists below a missing folder: no link either.
+                Node::Absent => checking = false,
+                Node::Link => return Err(SysError::LinkRefused),
+                // A file where a folder should be: nothing below it exists.
+                Node::File { .. } => checking = false,
+            }
+        }
+        Ok(p)
     }
 }
 
@@ -496,8 +528,42 @@ mod tests {
             state: PathBuf::from(r"C:\S"),
         };
         let k = ResourceKey::parse(r"file:{RoamingAppData}\yasb\config.yaml").expect("k");
-        let p = roots.resolve(k.path().expect("path"));
-        assert_eq!(p, PathBuf::from(r"C:\R\yasb\config.yaml"));
+        let want = PathBuf::from(r"C:\R\yasb\config.yaml");
+        assert_eq!(roots.join(k.path().expect("path")), want);
+
+        let sys = crate::sys::fake::FakeSystem::new();
+        let path = k.path().expect("path");
+        sys.add_dir_all(r"C:\R");
+        assert_eq!(roots.resolve(&sys, path), Ok(want.clone()), "folder absent");
+        sys.add_dir_all(r"C:\R\yasb");
+        assert_eq!(
+            roots.resolve(&sys, path),
+            Ok(want.clone()),
+            "folder present"
+        );
+        // The last part is left to the Fs call that acts on it.
+        sys.put_link(&want);
+        assert_eq!(roots.resolve(&sys, path), Ok(want));
+    }
+
+    /// Review finding 5: a junction in a folder on the way is refused, not
+    /// followed into another tree.
+    #[test]
+    fn resolve_refuses_a_link_on_the_way() {
+        let roots = Roots {
+            profile: PathBuf::from(r"C:\P"),
+            roaming_app_data: PathBuf::from(r"C:\R"),
+            local_app_data: PathBuf::from(r"C:\L"),
+            state: PathBuf::from(r"C:\S"),
+        };
+        let sys = crate::sys::fake::FakeSystem::new();
+        sys.add_dir_all(r"C:\R\a");
+        sys.put_link(r"C:\R\a\yasb");
+        let k = ResourceKey::parse(r"file:{RoamingAppData}\a\yasb\themes\config.yaml").expect("k");
+        assert_eq!(
+            roots.resolve(&sys, k.path().expect("path")),
+            Err(SysError::LinkRefused)
+        );
     }
 
     #[test]
