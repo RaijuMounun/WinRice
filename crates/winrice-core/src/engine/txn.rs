@@ -65,7 +65,11 @@ pub enum Outcome {
 /// How a rollback ended.
 #[derive(Debug)]
 pub enum Rollback {
-    Done,
+    /// Everything is undone. `drift_seq` is the drift generation recording
+    /// resources someone else changed meanwhile, which were kept as they are.
+    Done {
+        drift_seq: Option<i64>,
+    },
     NeedsRepair(EngineError),
 }
 
@@ -119,7 +123,7 @@ pub fn apply(
                 return Err(error);
             }
             return Ok(match roll_back(conn, sys, store, txn)? {
-                Rollback::Done => Outcome::RolledBack { txn, error },
+                Rollback::Done { .. } => Outcome::RolledBack { txn, error },
                 Rollback::NeedsRepair(e) => Outcome::NeedsRepair { txn, error: e },
             });
         }
@@ -134,7 +138,7 @@ pub fn apply(
 
 /// The fake system's simulated process death: a dead process records
 /// nothing more, so the journal is left exactly as the crash found it.
-fn crashed(e: &EngineError) -> bool {
+pub(crate) fn crashed(e: &EngineError) -> bool {
     matches!(e, EngineError::Sys(crate::sys::SysError::Crashed))
 }
 
@@ -250,13 +254,13 @@ fn write_journal(
 }
 
 /// A journal step as stored.
-struct JournalStep {
-    idx: usize,
-    step: Step,
-    status: String,
+pub(crate) struct JournalStep {
+    pub(crate) idx: usize,
+    pub(crate) step: Step,
+    pub(crate) status: String,
 }
 
-fn load_steps(conn: &Connection, txn: i64) -> EngineResult<Vec<JournalStep>> {
+pub(crate) fn load_steps(conn: &Connection, txn: i64) -> EngineResult<Vec<JournalStep>> {
     let mut q = conn.prepare(
         "SELECT idx, kind, resource_key, before, after, status FROM journal_steps
          WHERE txn = ?1 ORDER BY idx",
@@ -290,10 +294,17 @@ fn load_steps(conn: &Connection, txn: i64) -> EngineResult<Vec<JournalStep>> {
 }
 
 /// Undoes transaction `txn`, newest step first, by reading each resource:
-/// at `after` it is undone with the step's inverse, at `before` there is
-/// nothing to undo, anything else is a conflict. The first step that can't
-/// be undone stops the rollback and sets `needs_repair`, with the reason on
-/// that step; the steps before it stay as they are for the next attempt.
+/// - at `after`: undone with the step's inverse;
+/// - at `before`: nothing to undo;
+/// - anything else: someone changed it. Their content is kept, never
+///   overwritten (spec 003 §7): it is saved into the store, the step's
+///   undo is skipped with the reason on the step, and the rollback goes on.
+///   The kept resources are recorded as a drift generation when the
+///   rollback finishes.
+///
+/// The first undo that fails (a file held open for good, a folder that is not
+/// empty) stops the rollback and sets `needs_repair`, with the reason on that
+/// step; the steps before it are left for the next attempt.
 pub fn roll_back(
     conn: &mut Connection,
     sys: Sys<'_>,
@@ -303,9 +314,9 @@ pub fn roll_back(
     let steps = load_steps(conn, txn)?;
     // Temp files first: a leftover one would keep a folder from being removed.
     clean_all(conn, sys, txn, &steps)?;
+    let mut kept: Vec<(ResourceKey, ResourceState, bool)> = Vec::new();
     for js in steps.iter().rev() {
-        let undone = undo(sys, store, &js.step, txn, js.idx);
-        match undone {
+        match undo(sys, store, &js.step, txn, js.idx) {
             Ok(changed) => {
                 if changed || js.status == "done" {
                     conn.execute(
@@ -316,6 +327,29 @@ pub fn roll_back(
                 }
             }
             Err(error) if crashed(&error) => return Err(error),
+            Err(error @ EngineError::Conflict { .. }) => {
+                let (state, tracked) = match observe(sys, &js.step.key) {
+                    Ok(o) => {
+                        if let Some(content) = &o.content {
+                            store.put(content)?;
+                        }
+                        (o.state, true)
+                    }
+                    Err(e) if crashed(&e) => return Err(e),
+                    // Foreign or unreadable: recorded, but not drift-checked
+                    // until it can be read (spec 003 §7).
+                    Err(_) => (js.step.after.clone(), false),
+                };
+                conn.execute(
+                    "UPDATE journal_steps SET reason = ?3 WHERE txn = ?1 AND idx = ?2",
+                    params![
+                        txn,
+                        js.idx as i64,
+                        format!("kept the current content: {error}")
+                    ],
+                )?;
+                kept.push((js.step.key.clone(), state, tracked));
+            }
             Err(error) => {
                 let tx = conn.transaction()?;
                 tx.execute(
@@ -332,11 +366,27 @@ pub fn roll_back(
         }
     }
     clean_all(conn, sys, txn, &steps)?;
-    conn.execute(
+    let tx = conn.transaction()?;
+    let drift_seq = if kept.is_empty() {
+        None
+    } else {
+        let mut entries = active_entries(&tx)?;
+        for (key, state, tracked) in kept {
+            entries.insert(key, (state, tracked));
+        }
+        let label = GenLabel {
+            kind: GenKind::Drift,
+            label_key: "history.keptChanges".into(),
+            label_args: "{}".into(),
+        };
+        Some(insert_generation(&tx, sys, &label, &entries)?)
+    };
+    tx.execute(
         "UPDATE journal SET status = 'rolled_back' WHERE txn = ?1",
         [txn],
     )?;
-    Ok(Rollback::Done)
+    tx.commit()?;
+    Ok(Rollback::Done { drift_seq })
 }
 
 /// Undoes one step if it is done. `Ok(true)` when it acted.
@@ -366,25 +416,94 @@ fn undo(sys: Sys<'_>, store: &BlobStore<'_>, s: &Step, txn: i64, idx: usize) -> 
     Ok(true)
 }
 
+/// The app ledger item for temp files of step `idx` of `txn` that couldn't
+/// be deleted; its data is the resource key.
+pub(crate) const LEDGER_TEMP_KIND: &str = "temp_files";
+
 /// Deletes every temp and backup file the transaction may have left. One
 /// that can't be deleted now (still held open) goes into the app ledger and
 /// is removed on a later start (spec 003 §7).
-fn clean_all(conn: &Connection, sys: Sys<'_>, txn: i64, steps: &[JournalStep]) -> EngineResult<()> {
+pub(crate) fn clean_all(
+    conn: &Connection,
+    sys: Sys<'_>,
+    txn: i64,
+    steps: &[JournalStep],
+) -> EngineResult<()> {
     for js in steps {
-        if let Err(e) = step::clean_temps(sys, &js.step, txn, js.idx) {
+        if let Err(e) = step::clean_temps(sys, &js.step.key, txn, js.idx) {
             if crashed(&e) {
                 return Err(e);
             }
             conn.execute(
-                "INSERT OR IGNORE INTO app_ledger (item, kind, data) VALUES (?1, 'temp_files', ?2)",
+                "INSERT OR IGNORE INTO app_ledger (item, kind, data) VALUES (?1, ?2, ?3)",
                 params![
                     format!("temp:{txn}:{}", js.idx),
-                    format!("{} ({e})", js.step.key)
+                    LEDGER_TEMP_KIND,
+                    js.step.key.as_str()
                 ],
             )?;
         }
     }
     Ok(())
+}
+
+/// A generation's entries: state and whether drift is checked for it.
+pub type Entries = std::collections::BTreeMap<ResourceKey, (ResourceState, bool)>;
+
+/// The active generation's entries; empty when there is none yet.
+pub fn active_entries(conn: &Connection) -> EngineResult<Entries> {
+    let mut q = conn.prepare(
+        "SELECT e.resource_key, e.state, e.tracked FROM generation_entries e
+         JOIN active a ON a.seq = e.seq",
+    )?;
+    let rows = q.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
+    })?;
+    let mut entries = Entries::new();
+    for row in rows {
+        let (key, state, tracked) = row?;
+        let bad = || EngineError::BadState(format!("active generation entry {key}"));
+        entries.insert(
+            ResourceKey::parse(&key).map_err(|_| bad())?,
+            (ResourceState::from_db(&state).ok_or_else(bad)?, tracked),
+        );
+    }
+    Ok(entries)
+}
+
+/// Inserts a generation with its entries and makes it active. The caller
+/// commits `conn`'s transaction.
+pub(crate) fn insert_generation(
+    conn: &Connection,
+    sys: Sys<'_>,
+    label: &GenLabel,
+    entries: &Entries,
+) -> EngineResult<i64> {
+    conn.execute(
+        "INSERT INTO generations (kind, label_key, label_args, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            label.kind.name(),
+            label.label_key,
+            label.label_args,
+            now_secs(sys)
+        ],
+    )?;
+    let seq = conn.last_insert_rowid();
+    let mut insert = conn.prepare(
+        "INSERT INTO generation_entries (seq, resource_key, state, tracked) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (key, (state, tracked)) in entries {
+        insert.execute(params![seq, key.as_str(), state.to_db(), tracked])?;
+    }
+    conn.execute(
+        "INSERT INTO active (id, seq) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq",
+        [seq],
+    )?;
+    Ok(seq)
 }
 
 /// Records `target` as the new active generation and closes the journal, in
@@ -396,29 +515,12 @@ fn commit(
     label: &GenLabel,
     target: &Snapshot,
 ) -> EngineResult<i64> {
+    let entries: Entries = target
+        .iter()
+        .map(|(k, s)| (k.clone(), (s.clone(), true)))
+        .collect();
     let tx = conn.transaction()?;
-    tx.execute(
-        "INSERT INTO generations (kind, label_key, label_args, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            label.kind.name(),
-            label.label_key,
-            label.label_args,
-            now_secs(sys)
-        ],
-    )?;
-    let seq = tx.last_insert_rowid();
-    {
-        let mut insert = tx.prepare(
-            "INSERT INTO generation_entries (seq, resource_key, state) VALUES (?1, ?2, ?3)",
-        )?;
-        for (key, state) in target {
-            insert.execute(params![seq, key.as_str(), state.to_db()])?;
-        }
-    }
-    tx.execute(
-        "INSERT INTO active (id, seq) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq",
-        [seq],
-    )?;
+    let seq = insert_generation(&tx, sys, label, &entries)?;
     tx.execute(
         "UPDATE journal SET status = 'committed' WHERE txn = ?1",
         [txn],
@@ -431,4 +533,4 @@ fn commit(
 
 #[cfg(test)]
 #[path = "txn_tests.rs"]
-mod tests;
+pub(crate) mod tests;

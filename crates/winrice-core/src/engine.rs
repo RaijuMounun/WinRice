@@ -7,6 +7,7 @@ pub mod hash;
 pub mod lock;
 pub mod observe;
 pub mod plan;
+pub mod recovery;
 pub mod resource;
 pub mod step;
 pub mod store;

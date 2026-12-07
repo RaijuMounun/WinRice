@@ -8,7 +8,7 @@
 
 use super::observe::{Sys, read_state};
 use super::plan::{Step, StepKind};
-use super::resource::{ResourceKey, ResourceState};
+use super::resource::{KeyKind, ResourceKey, ResourceState};
 use super::store::BlobStore;
 use super::{EngineError, EngineResult};
 use crate::sys::retry::{RetryPolicy, with_retry};
@@ -107,11 +107,12 @@ pub fn run(
 /// Deletes the temp and backup files a step and its undo may have left.
 /// Their content is never needed: new content and old content are both in
 /// the store. A missing folder means there is nothing to delete.
-pub fn clean_temps(sys: Sys<'_>, step: &Step, txn: i64, idx: usize) -> EngineResult<()> {
-    if step.kind != StepKind::WriteFile && step.kind != StepKind::DeleteFile {
+/// Only `file:` keys have any.
+pub fn clean_temps(sys: Sys<'_>, key: &ResourceKey, txn: i64, idx: usize) -> EngineResult<()> {
+    if key.kind() != KeyKind::File {
         return Ok(());
     }
-    let path = match path_of(sys, &step.key) {
+    let path = match path_of(sys, key) {
         Ok(p) => p,
         // A link on the way: no step could have written there either.
         Err(EngineError::Sys(SysError::LinkRefused)) => return Ok(()),

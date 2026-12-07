@@ -9,7 +9,7 @@ use crate::sys::fake::{CrashPoint, FakeSystem, FaultOn, Snapshot as FakeSnapshot
 use crate::sys::{Fs, HkcuKey, RegKind, RegValue, SysError};
 use std::path::{Path, PathBuf};
 
-fn roots() -> Roots {
+pub(crate) fn roots() -> Roots {
     Roots {
         profile: PathBuf::from(r"C:\u"),
         roaming_app_data: PathBuf::from(r"C:\u\roaming"),
@@ -18,11 +18,11 @@ fn roots() -> Roots {
     }
 }
 
-fn k(s: &str) -> ResourceKey {
+pub(crate) fn k(s: &str) -> ResourceKey {
     ResourceKey::parse(s).expect("valid key")
 }
 
-fn req<'r>(plan: &'r Plan, shown_hash: &'r Hash, target: &'r Snapshot) -> Request<'r> {
+pub(crate) fn req<'r>(plan: &'r Plan, shown_hash: &'r Hash, target: &'r Snapshot) -> Request<'r> {
     Request {
         plan,
         shown_hash,
@@ -32,7 +32,7 @@ fn req<'r>(plan: &'r Plan, shown_hash: &'r Hash, target: &'r Snapshot) -> Reques
     }
 }
 
-fn label() -> GenLabel {
+pub(crate) fn label() -> GenLabel {
     GenLabel {
         kind: GenKind::Apply,
         label_key: "history.applied".into(),
@@ -44,13 +44,13 @@ fn label() -> GenLabel {
 /// that creates a folder with a file, a registry key and a value. Every
 /// content involved is already in the store, so a run of `apply` changes the
 /// store only if something is wrong.
-struct World {
-    fake: FakeSystem,
+pub(crate) struct World {
+    pub(crate) fake: FakeSystem,
     roots: Roots,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let fake = FakeSystem::new();
         fake.add_dir_all(r"C:\u\roaming\yasb");
         fake.add_dir_all(r"C:\u\local\state");
@@ -63,7 +63,7 @@ impl World {
         }
     }
 
-    fn sys(&self) -> Sys<'_> {
+    pub(crate) fn sys(&self) -> Sys<'_> {
         Sys {
             fs: &self.fake,
             reg: &self.fake,
@@ -72,12 +72,12 @@ impl World {
         }
     }
 
-    fn store(&self) -> BlobStore<'_> {
+    pub(crate) fn store(&self) -> BlobStore<'_> {
         BlobStore::open(&self.fake, &self.fake, Path::new(r"C:\u\local\state\store"))
             .expect("store")
     }
 
-    fn target(&self, store: &BlobStore<'_>) -> Snapshot {
+    pub(crate) fn target(&self, store: &BlobStore<'_>) -> Snapshot {
         let file = |data: &[u8]| ResourceState::File {
             hash: store.put(data).expect("put"),
             size: data.len() as u64,
@@ -113,21 +113,21 @@ impl World {
 
     /// The plan, built from what is on the system now. Capturing stores the
     /// current contents, as the caller of `apply` would have done.
-    fn plan(&self, store: &BlobStore<'_>) -> (Plan, Snapshot) {
+    pub(crate) fn plan(&self, store: &BlobStore<'_>) -> (Plan, Snapshot) {
         let target = self.target(store);
         let current = capture(self.sys(), store, target.keys()).expect("capture");
         (build(&current, &target).expect("plan"), target)
     }
 }
 
-fn journal_status(conn: &Connection, txn: i64) -> String {
+pub(crate) fn journal_status(conn: &Connection, txn: i64) -> String {
     conn.query_row("SELECT status FROM journal WHERE txn = ?1", [txn], |r| {
         r.get(0)
     })
     .expect("journal row")
 }
 
-fn active(conn: &Connection) -> Option<i64> {
+pub(crate) fn active(conn: &Connection) -> Option<i64> {
     conn.query_row("SELECT seq FROM active", [], |r| r.get(0))
         .optional()
         .expect("query")
@@ -279,7 +279,7 @@ fn an_undo_that_fails_needs_repair_and_blocks_new_work() {
     // "Try again" once the file is free: back to exactly the start.
     w.fake.clear_faults();
     let again = roll_back(&mut conn, w.sys(), &store, txn).expect("retry");
-    assert!(matches!(again, Rollback::Done));
+    assert!(matches!(again, Rollback::Done { drift_seq: None }));
     assert_eq!(journal_status(&conn, txn), "rolled_back");
     assert_eq!(w.fake.snapshot(), before);
 }
@@ -320,7 +320,10 @@ fn a_crash_at_any_call_is_recoverable() {
             match open_transaction(&conn).expect("query") {
                 Some(txn) => {
                     let r = roll_back(&mut conn, w.sys(), &store, txn).expect("recover");
-                    assert!(matches!(r, Rollback::Done), "call {n} {point:?}: {r:?}");
+                    assert!(
+                        matches!(r, Rollback::Done { drift_seq: None }),
+                        "call {n} {point:?}: {r:?}"
+                    );
                     assert_eq!(w.fake.snapshot(), before, "call {n} {point:?}");
                 }
                 None if active(&conn).is_some() => {

@@ -150,13 +150,14 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **İşlemler (2026-12-07).** Bir planı uygulamak artık baştan sona çalışıyor. WinRice önce her kaynağı yeniden okuyor; plan gösterildikten sonra bir şey değiştiyse hiçbir şey çalışmıyor, ve plan kullanıcının gördüğü hash'i taşımak zorunda. Sonra günlüğü yazıyor ve her adımı çalıştırıyor: kontrol et, uygula, geri oku. Bir adım başarısız olursa biten adımlar en yeniden başlayarak geri alınıyor ve sistem tam olarak eski haline dönüyor. Geri alma da mümkün değilse (sürekli açık tutulan bir dosya, başkasının değiştirdiği bir kaynak) işlem "onarım gerekiyor" olarak işaretleniyor, neden adımın üstüne yazılıyor ve bu çözülene kadar yeni değişiklikler reddediliyor. Bir test, bir uygulamayı 85 sistem çağrısının her birinde, çağrının etkisinden önce ve sonra çökertiyor ve ardından yapılan geri almanın her seferinde tam başlangıç durumunu verdiğini kontrol ediyor. Bir başka test de gerçek bir geçici klasörde ve kayıt defteri anahtarında değişiklik uygulayıp başlangıcı bayt bayt geri getiriyor.
 
-Test sayısı: 104 test, hepsi geçiyor. 74'ü sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Kurtarma ve "her şeyi şu anki haliyle bırak" (2026-12-07).** WinRice artık her açılışta bir çökmenin yarıda bıraktığını tamamlıyor: bitmemiş işlemi sistemi okuyarak geri alıyor, bu yüzden kurtarma sırasında yaşanan bir çökme de bir sonraki açılışta kurtarılıyor. Kullanıcı arada bir dosyayı değiştirdiyse WinRice onun sürümünü koruyor, asla üzerine yazmıyor ve bunu bir "elle yapılan değişiklikler" noktası olarak kaydediyor. Hâlâ geri alınamayan bir şey varsa işlem "onarım gerekiyor" durumunda kalıyor; her kaynak için nedeni ve yeniden başlatma önerisi için bir deneme sayacı tutuluyor. "Her şeyi şu anki haliyle bırak" diskte olanı yeni bir geri dönüş noktası olarak kabul ediyor ve hiçbir şeyi değiştirmeden ya da silmeden engeli kaldırıyor; önceki noktalar geri yüklenebilir kalıyor. Açık tutulduğu için silinemeyen geçici dosyalar sonraki bir açılışta siliniyor. Testler kurtarmanın kendisini de her sistem çağrısında çökertiyor ve sonraki açılışın yine tam başlangıç durumuna döndüğünü kontrol ediyor.
+
+Test sayısı: 110 test, hepsi geçiyor. 80'i sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
 ### M1'in geri kalanı: motorun kendisi
 
-- **Kurtarma**, her başlangıçta. Geri alınamayan bir şey olursa "onarım gerekiyor" durumu: tekrar deneme, yeniden başlatma önerisi ve "her şeyi şu anki haliyle bırak".
 - **Nesiller ve saklama.** Başlangıç durumu (baseline), sapma tespiti ve birleştirme, 30 geri dönüş noktasının saklanması ve hiçbir noktanın ihtiyaç duymadığı dosyaların temizlenmesi.
 - **Geliştirici CLI'ı:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor`, `resolve`; hepsi JSON çıktılı.
 - **Testler:**
