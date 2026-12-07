@@ -4,6 +4,7 @@
 pub mod db;
 mod error;
 pub mod hash;
+pub mod history;
 pub mod lock;
 pub mod observe;
 pub mod plan;

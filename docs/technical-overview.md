@@ -138,13 +138,14 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 **Recovery and "keep things as they are" (2026-12-07).** On every start, WinRice now finishes what a crash interrupted: it rolls the unfinished transaction back by reading the system, so a crash during recovery is recovered by the next start too. If the user changed a file in between, WinRice keeps their version, never overwrites it, and records it as a manual-changes point. If something still can't be undone, the transaction stays in "needs repair" with the reason per resource and a retry counter for the restart hint. "Keep things as they are" then accepts what is on disk as a new restore point and lifts the block without changing or deleting anything; earlier restore points stay restorable. Temp files that were held open are deleted at a later start. Tests crash recovery itself at every system call and check the next start still ends exactly at the starting state.
 
-Test count: 110 tests, all passing. 80 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Manual changes, retention and cleanup (2026-12-07).** WinRice can now notice when a managed file or registry value was changed outside it: it saves what is there and records a "manual changes" point, and several manual changes in a row become one point. Old restore points are cleaned up by the retention rule (30 by default): the baseline, pinned points, the current and previous point and the newest 30 stay, plus the manual-changes points that sit on a kept point. Then every stored file no kept point needs is deleted. A randomized test runs hundreds of applies, edits, drift checks and cleanups and checks after each step that numbers only grow, the current point and the baseline are never deleted, and every kept point can still be rebuilt from the store.
+
+Test count: 115 tests, all passing. 85 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
 ### M1, the rest: the engine itself
 
-- **Generations and retention.** The baseline, drift detection and merging, keeping 30 restore points, and pruning files that no kept point needs.
 - **The developer CLI:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor` and `resolve`, all with JSON output.
 - **Tests:**
   - crash at every system call, for every fixture plan;

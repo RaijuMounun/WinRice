@@ -119,6 +119,28 @@ impl<'a> BlobStore<'a> {
         Ok(())
     }
 
+    /// Deletes a stray file that [`Self::scan`] found. Folders that don't
+    /// belong are left alone: the store never deletes what it can't name.
+    /// Returns whether something was deleted.
+    pub fn remove_stray(&self, path: &Path) -> EngineResult<bool> {
+        if !path.starts_with(&self.root) {
+            return Err(EngineError::BadState(format!(
+                "{} is outside the store",
+                path.display()
+            )));
+        }
+        match self.fs.node(path)? {
+            Node::File { .. } => {
+                match with_retry(self.clock, &self.retry, || self.fs.remove_file(path)) {
+                    Ok(()) => Ok(true),
+                    Err(SysError::NotFound) => Ok(false),
+                    Err(e) => Err(e.into()),
+                }
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Lists every blob and everything that doesn't belong in the store.
     pub fn scan(&self) -> EngineResult<Scan> {
         let mut scan = Scan::default();

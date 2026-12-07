@@ -152,13 +152,14 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **Kurtarma ve "her şeyi şu anki haliyle bırak" (2026-12-07).** WinRice artık her açılışta bir çökmenin yarıda bıraktığını tamamlıyor: bitmemiş işlemi sistemi okuyarak geri alıyor, bu yüzden kurtarma sırasında yaşanan bir çökme de bir sonraki açılışta kurtarılıyor. Kullanıcı arada bir dosyayı değiştirdiyse WinRice onun sürümünü koruyor, asla üzerine yazmıyor ve bunu bir "elle yapılan değişiklikler" noktası olarak kaydediyor. Hâlâ geri alınamayan bir şey varsa işlem "onarım gerekiyor" durumunda kalıyor; her kaynak için nedeni ve yeniden başlatma önerisi için bir deneme sayacı tutuluyor. "Her şeyi şu anki haliyle bırak" diskte olanı yeni bir geri dönüş noktası olarak kabul ediyor ve hiçbir şeyi değiştirmeden ya da silmeden engeli kaldırıyor; önceki noktalar geri yüklenebilir kalıyor. Açık tutulduğu için silinemeyen geçici dosyalar sonraki bir açılışta siliniyor. Testler kurtarmanın kendisini de her sistem çağrısında çökertiyor ve sonraki açılışın yine tam başlangıç durumuna döndüğünü kontrol ediyor.
 
-Test sayısı: 110 test, hepsi geçiyor. 80'i sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Elle yapılan değişiklikler, saklama ve temizlik (2026-12-07).** WinRice artık yönettiği bir dosyanın ya da kayıt defteri değerinin dışarıdan değiştirildiğini fark edebiliyor: oradakini kaydedip bir "elle yapılan değişiklikler" noktası oluşturuyor; art arda gelen elle değişiklikler tek bir noktada birleşiyor. Eski geri dönüş noktaları saklama kuralına göre temizleniyor (varsayılan 30): başlangıç noktası, sabitlenmiş noktalar, mevcut ve bir önceki nokta ve en yeni 30 nokta kalıyor; bunların yanında saklanan bir noktanın üstündeki elle değişiklik noktaları da kalıyor. Ardından hiçbir saklanan noktanın ihtiyaç duymadığı dosyalar depodan siliniyor. Rastgele bir test yüzlerce uygulama, düzenleme, sapma kontrolü ve temizlik yapıyor ve her adımdan sonra numaraların sadece arttığını, mevcut noktanın ve başlangıç noktasının hiç silinmediğini ve saklanan her noktanın depodan yeniden kurulabildiğini kontrol ediyor.
+
+Test sayısı: 115 test, hepsi geçiyor. 85'i sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
 ### M1'in geri kalanı: motorun kendisi
 
-- **Nesiller ve saklama.** Başlangıç durumu (baseline), sapma tespiti ve birleştirme, 30 geri dönüş noktasının saklanması ve hiçbir noktanın ihtiyaç duymadığı dosyaların temizlenmesi.
 - **Geliştirici CLI'ı:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor`, `resolve`; hepsi JSON çıktılı.
 - **Testler:**
   - her örnek plan için her sistem çağrısında çökme;
