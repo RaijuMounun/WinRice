@@ -42,6 +42,8 @@ struct Fault {
     error: SysError,
     /// `None`: for good.
     remaining: Option<u32>,
+    /// Matching calls that pass before the fault starts.
+    skip: u32,
 }
 
 /// A file system entry in the fake.
@@ -277,6 +279,27 @@ impl FakeSystem {
             on,
             error,
             remaining: times,
+            skip: 0,
+        });
+    }
+
+    /// Like [`Self::inject`], but the first `skip` matching calls succeed:
+    /// for example a file that can be written once and then not deleted.
+    pub fn inject_after(
+        &self,
+        target: &str,
+        on: FaultOn,
+        error: SysError,
+        skip: u32,
+        times: Option<u32>,
+    ) {
+        let target = fold(target.replace('/', "\\").trim_end_matches('\\'));
+        self.lock().faults.push(Fault {
+            target,
+            on,
+            error,
+            remaining: times,
+            skip,
         });
     }
 
@@ -330,6 +353,13 @@ impl FakeSystem {
                 // open handle never blocks (see the `win32_fs` tests).
                 && !(op == "node" && f.error == SysError::SharingViolation)
         });
+        let fault = match fault {
+            Some(f) if f.skip > 0 => {
+                f.skip -= 1;
+                None
+            }
+            other => other,
+        };
         if let Some(f) = fault {
             if let Some(r) = f.remaining.as_mut() {
                 *r -= 1;

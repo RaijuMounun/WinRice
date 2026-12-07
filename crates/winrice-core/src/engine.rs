@@ -8,6 +8,8 @@ pub mod lock;
 pub mod observe;
 pub mod plan;
 pub mod resource;
+pub mod step;
 pub mod store;
+pub mod txn;
 
 pub use error::{EngineError, EngineResult};

@@ -60,8 +60,12 @@ mod tests {
         let dir = PathBuf::from(r"C:\state");
 
         let stale = StateLock::acquire(&fake, &dir).expect("free");
-        fake.crash_at(fake.calls() + 1, CrashPoint::BeforeEffect);
-        assert!(StateLock::acquire(&fake, &dir).is_err());
+        // The process dies; its open handle dies with it.
+        fake.crash_at(1, CrashPoint::BeforeEffect);
+        assert!(matches!(
+            StateLock::acquire(&fake, &dir),
+            Err(EngineError::Sys(SysError::Crashed))
+        ));
         fake.restart();
         let next = StateLock::acquire(&fake, &dir).expect("the dead process let go");
         // The dead process's guard going away must not free the new holder.

@@ -24,6 +24,27 @@ pub enum EngineError {
     /// as a folder where a file belongs. Never equal to any expected state.
     #[error("{key} is {found}, which WinRice does not manage there")]
     Foreign { key: String, found: String },
+    /// A step's resource holds neither its expected state nor its result:
+    /// someone else changed it (compare-and-swap, spec 003 §4).
+    #[error("{key} was changed by something else (expected {expected}, found {found})")]
+    Conflict {
+        key: String,
+        expected: String,
+        found: String,
+    },
+    /// A step acted, but reading the resource back didn't show its result.
+    #[error("{key} did not take the change (expected {expected}, found {found})")]
+    VerifyFailed {
+        key: String,
+        expected: String,
+        found: String,
+    },
+    /// The plan to run is not the plan that was shown (ADR 0007).
+    #[error("the plan changed since it was shown; review it again")]
+    PlanChanged,
+    /// A transaction is still pending or needs repair; nothing new may start.
+    #[error("transaction {txn} is not finished; it must be repaired first")]
+    OpenTransaction { txn: i64 },
     /// Another WinRice (the app or the CLI) holds the state lock.
     #[error("another WinRice is running; close it and try again")]
     Busy,

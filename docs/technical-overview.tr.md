@@ -148,13 +148,14 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **Mevcut durumu okuma ve durum kilidi (2026-12-07).** Motor artık yönettiği her dosyanın, klasörün ve kayıt defteri değerinin şu anki halini okuyabiliyor; dosya içeriklerini kaydetmeden önce depoya alıyor. Bir anahtarın altında yönetmediği bir şey bulursa (dosya olması gereken yerde klasör, bir link, bilinmeyen bir kayıt türü) bunu tahmin etmiyor, olduğu gibi bildiriyor. Durum kilidi aynı anda tek bir WinRice çalışmasını sağlıyor; program kapanınca, çökse bile, Windows kilidi bırakıyor, yani eski bir kilit sonraki açılışı asla engelleyemiyor.
 
-Test sayısı: 93 test, hepsi geçiyor. 64'ü sahte sistem ve bellekteki veritabanıyla, 29'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**İşlemler (2026-12-07).** Bir planı uygulamak artık baştan sona çalışıyor. WinRice önce her kaynağı yeniden okuyor; plan gösterildikten sonra bir şey değiştiyse hiçbir şey çalışmıyor, ve plan kullanıcının gördüğü hash'i taşımak zorunda. Sonra günlüğü yazıyor ve her adımı çalıştırıyor: kontrol et, uygula, geri oku. Bir adım başarısız olursa biten adımlar en yeniden başlayarak geri alınıyor ve sistem tam olarak eski haline dönüyor. Geri alma da mümkün değilse (sürekli açık tutulan bir dosya, başkasının değiştirdiği bir kaynak) işlem "onarım gerekiyor" olarak işaretleniyor, neden adımın üstüne yazılıyor ve bu çözülene kadar yeni değişiklikler reddediliyor. Bir test, bir uygulamayı 85 sistem çağrısının her birinde, çağrının etkisinden önce ve sonra çökertiyor ve ardından yapılan geri almanın her seferinde tam başlangıç durumunu verdiğini kontrol ediyor. Bir başka test de gerçek bir geçici klasörde ve kayıt defteri anahtarında değişiklik uygulayıp başlangıcı bayt bayt geri getiriyor.
+
+Test sayısı: 104 test, hepsi geçiyor. 74'ü sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
 ### M1'in geri kalanı: motorun kendisi
 
-- **Günlük ve işlemler.** Plan hash'i kontrolü, ön kontroller, ardından her adımın kontrolü, işi ve doğrulaması. Geri almada tamamlanan adımlar ters sırayla geri alınıyor.
 - **Kurtarma**, her başlangıçta. Geri alınamayan bir şey olursa "onarım gerekiyor" durumu: tekrar deneme, yeniden başlatma önerisi ve "her şeyi şu anki haliyle bırak".
 - **Nesiller ve saklama.** Başlangıç durumu (baseline), sapma tespiti ve birleştirme, 30 geri dönüş noktasının saklanması ve hiçbir noktanın ihtiyaç duymadığı dosyaların temizlenmesi.
 - **Geliştirici CLI'ı:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor`, `resolve`; hepsi JSON çıktılı.

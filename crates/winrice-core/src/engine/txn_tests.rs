@@ -1,0 +1,341 @@
+//! Transaction tests on the fake system (ADR 0009 levels 1 and 2).
+
+use super::*;
+use crate::engine::db;
+use crate::engine::observe::capture;
+use crate::engine::plan::build;
+use crate::engine::resource::Roots;
+use crate::sys::fake::{CrashPoint, FakeSystem, FaultOn, Snapshot as FakeSnapshot};
+use crate::sys::{Fs, HkcuKey, RegKind, RegValue, SysError};
+use std::path::{Path, PathBuf};
+
+fn roots() -> Roots {
+    Roots {
+        profile: PathBuf::from(r"C:\u"),
+        roaming_app_data: PathBuf::from(r"C:\u\roaming"),
+        local_app_data: PathBuf::from(r"C:\u\local"),
+        state: PathBuf::from(r"C:\u\local\state"),
+    }
+}
+
+fn k(s: &str) -> ResourceKey {
+    ResourceKey::parse(s).expect("valid key")
+}
+
+fn req<'r>(plan: &'r Plan, shown_hash: &'r Hash, target: &'r Snapshot) -> Request<'r> {
+    Request {
+        plan,
+        shown_hash,
+        target,
+        label: label(),
+        target_seq: None,
+    }
+}
+
+fn label() -> GenLabel {
+    GenLabel {
+        kind: GenKind::Apply,
+        label_key: "history.applied".into(),
+        label_args: "{}".into(),
+    }
+}
+
+/// A system with an existing file to change and one to delete, and a target
+/// that creates a folder with a file, a registry key and a value. Every
+/// content involved is already in the store, so a run of `apply` changes the
+/// store only if something is wrong.
+struct World {
+    fake: FakeSystem,
+    roots: Roots,
+}
+
+impl World {
+    fn new() -> Self {
+        let fake = FakeSystem::new();
+        fake.add_dir_all(r"C:\u\roaming\yasb");
+        fake.add_dir_all(r"C:\u\local\state");
+        fake.add_key_all(&HkcuKey::new(r"Software\WinRice-Test").expect("valid"));
+        fake.put_file(r"C:\u\roaming\yasb\config.yaml", b"old config");
+        fake.put_file(r"C:\u\roaming\yasb\gone.css", b"to delete");
+        Self {
+            fake,
+            roots: roots(),
+        }
+    }
+
+    fn sys(&self) -> Sys<'_> {
+        Sys {
+            fs: &self.fake,
+            reg: &self.fake,
+            clock: &self.fake,
+            roots: &self.roots,
+        }
+    }
+
+    fn store(&self) -> BlobStore<'_> {
+        BlobStore::open(&self.fake, &self.fake, Path::new(r"C:\u\local\state\store"))
+            .expect("store")
+    }
+
+    fn target(&self, store: &BlobStore<'_>) -> Snapshot {
+        let file = |data: &[u8]| ResourceState::File {
+            hash: store.put(data).expect("put"),
+            size: data.len() as u64,
+        };
+        let mut t = Snapshot::new();
+        t.insert(k(r"dir:{RoamingAppData}\yasb"), ResourceState::Dir);
+        t.insert(
+            k(r"file:{RoamingAppData}\yasb\config.yaml"),
+            file(b"new config"),
+        );
+        t.insert(
+            k(r"file:{RoamingAppData}\yasb\gone.css"),
+            ResourceState::Absent,
+        );
+        t.insert(k(r"dir:{RoamingAppData}\yasb\themes"), ResourceState::Dir);
+        t.insert(
+            k(r"file:{RoamingAppData}\yasb\themes\a.css"),
+            file(b"a theme"),
+        );
+        t.insert(
+            k(r"regkey:HKCU\Software\WinRice-Test\Run"),
+            ResourceState::RegKey,
+        );
+        t.insert(
+            k(r"regval:HKCU\Software\WinRice-Test\Run|YASB"),
+            ResourceState::RegValue(RegValue {
+                kind: RegKind::Sz,
+                data: "y\0".encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            }),
+        );
+        t
+    }
+
+    /// The plan, built from what is on the system now. Capturing stores the
+    /// current contents, as the caller of `apply` would have done.
+    fn plan(&self, store: &BlobStore<'_>) -> (Plan, Snapshot) {
+        let target = self.target(store);
+        let current = capture(self.sys(), store, target.keys()).expect("capture");
+        (build(&current, &target).expect("plan"), target)
+    }
+}
+
+fn journal_status(conn: &Connection, txn: i64) -> String {
+    conn.query_row("SELECT status FROM journal WHERE txn = ?1", [txn], |r| {
+        r.get(0)
+    })
+    .expect("journal row")
+}
+
+fn active(conn: &Connection) -> Option<i64> {
+    conn.query_row("SELECT seq FROM active", [], |r| r.get(0))
+        .optional()
+        .expect("query")
+}
+
+#[test]
+fn apply_commits_the_target() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    assert_eq!(plan.steps.len(), 6);
+    let mut conn = db::open_in_memory().expect("db");
+
+    let outcome =
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    let Outcome::Committed { txn, seq } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(journal_status(&conn, txn), "committed");
+    assert_eq!(active(&conn), Some(seq));
+    let entries: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM generation_entries WHERE seq = ?1",
+            [seq],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(entries, target.len() as i64);
+
+    let now = capture(w.sys(), &store, target.keys()).expect("read back");
+    assert_eq!(now, target);
+    let names = w
+        .fake
+        .list_dir(Path::new(r"C:\u\roaming\yasb"))
+        .expect("list");
+    assert!(
+        names.iter().all(|n| !n.contains(".wr-")),
+        "no temp files left: {names:?}"
+    );
+
+    // Applying the same target again is an empty plan.
+    let (again, _) = w.plan(&store);
+    assert!(again.is_empty());
+}
+
+#[test]
+fn nothing_runs_without_the_shown_hash_or_after_a_change() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let before = w.fake.snapshot();
+
+    let wrong = Hash::of(b"another plan");
+    assert!(matches!(
+        apply(&mut conn, w.sys(), &store, &req(&plan, &wrong, &target)),
+        Err(EngineError::PlanChanged)
+    ));
+
+    // The user edits the file between plan and apply.
+    w.fake
+        .put_file(r"C:\u\roaming\yasb\config.yaml", b"edited meanwhile");
+    let edited = w.fake.snapshot();
+    assert!(matches!(
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)),
+        Err(EngineError::Conflict { .. })
+    ));
+    assert_eq!(w.fake.snapshot(), edited);
+    assert_ne!(edited, before);
+    let journals: i64 = conn
+        .query_row("SELECT count(*) FROM journal", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(journals, 0, "refused before the journal");
+}
+
+#[test]
+fn a_failed_step_rolls_everything_back() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let before = w.fake.snapshot();
+    // The registry value is written after the files and folders.
+    w.fake.inject(
+        &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+        FaultOn::Write,
+        SysError::AccessDenied,
+        None,
+    );
+
+    let outcome =
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    let Outcome::RolledBack { txn, error } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(matches!(error, EngineError::Sys(SysError::AccessDenied)));
+    assert_eq!(journal_status(&conn, txn), "rolled_back");
+    assert_eq!(active(&conn), None);
+    assert_eq!(w.fake.snapshot(), before, "exactly as it was");
+    assert_eq!(open_transaction(&conn).expect("query"), None);
+}
+
+#[test]
+fn an_undo_that_fails_needs_repair_and_blocks_new_work() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let before = w.fake.snapshot();
+    // The last write fails, so everything is undone...
+    w.fake.inject(
+        r"HKCU\Software\WinRice-Test\Run|YASB",
+        FaultOn::Write,
+        SysError::AccessDenied,
+        None,
+    );
+    // ...but the new theme file can be written once and then not deleted.
+    w.fake.inject_after(
+        r"C:\u\roaming\yasb\themes\a.css",
+        FaultOn::Write,
+        SysError::AccessDenied,
+        1,
+        None,
+    );
+
+    let outcome =
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    let Outcome::NeedsRepair { txn, error } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(matches!(error, EngineError::Sys(SysError::AccessDenied)));
+    assert_eq!(journal_status(&conn, txn), "needs_repair");
+    let reason: Option<String> = conn
+        .query_row(
+            "SELECT reason FROM journal_steps WHERE txn = ?1 AND resource_key LIKE '%a.css'",
+            [txn],
+            |r| r.get(0),
+        )
+        .expect("step");
+    assert!(reason.is_some(), "the blocked step says why");
+
+    // Nothing new may start while it is open.
+    assert_eq!(open_transaction(&conn).expect("query"), Some(txn));
+    assert!(matches!(
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)),
+        Err(EngineError::OpenTransaction { .. })
+    ));
+
+    // "Try again" once the file is free: back to exactly the start.
+    w.fake.clear_faults();
+    let again = roll_back(&mut conn, w.sys(), &store, txn).expect("retry");
+    assert!(matches!(again, Rollback::Done));
+    assert_eq!(journal_status(&conn, txn), "rolled_back");
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// ADR 0009 level 2: crash at every system call of an apply, before and
+/// after its effect. After a restart, rolling back the open transaction (as
+/// recovery will) must give back exactly the starting state; a crash after
+/// the commit must leave exactly the target.
+#[test]
+fn a_crash_at_any_call_is_recoverable() {
+    // Count the calls of an undisturbed run.
+    let calls = {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        let start = w.fake.calls();
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+        w.fake.calls() - start
+    };
+    assert!(calls > 20, "a real workload: {calls} calls");
+
+    let mut after_state: Option<FakeSnapshot> = None;
+    for n in 1..=calls {
+        for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+            let w = World::new();
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            let mut conn = db::open_in_memory().expect("db");
+            let before = w.fake.snapshot();
+            w.fake.crash_at(n, point);
+
+            let result = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            assert!(w.fake.has_crashed(), "call {n} {point:?} was reached");
+            assert!(result.is_err(), "a dead process reports nothing");
+            w.fake.restart();
+
+            match open_transaction(&conn).expect("query") {
+                Some(txn) => {
+                    let r = roll_back(&mut conn, w.sys(), &store, txn).expect("recover");
+                    assert!(matches!(r, Rollback::Done), "call {n} {point:?}: {r:?}");
+                    assert_eq!(w.fake.snapshot(), before, "call {n} {point:?}");
+                }
+                None if active(&conn).is_some() => {
+                    // Crashed while deleting temp files after the commit.
+                    let now = capture(w.sys(), &store, target.keys()).expect("read");
+                    assert_eq!(now, target, "call {n} {point:?}");
+                    let snap = w.fake.snapshot();
+                    if let Some(a) = &after_state {
+                        assert_eq!(&snap, a, "call {n} {point:?}: leftovers");
+                    }
+                    after_state = Some(snap);
+                }
+                // Crashed in the pre-check: nothing was written.
+                None => assert_eq!(w.fake.snapshot(), before, "call {n} {point:?}"),
+            }
+        }
+    }
+}

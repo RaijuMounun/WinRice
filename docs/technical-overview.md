@@ -134,13 +134,14 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 **Reading the current state and the state lock (2026-12-07).** The engine can now read what every managed file, folder and registry value holds right now, and save file contents into the store before recording them. Something it doesn't manage under a key (a folder where a file belongs, a link, an unknown registry type) is reported as such, never guessed. The state lock lets only one WinRice run at a time; Windows releases it when the program ends, even after a crash, so a stale lock can never block the next start.
 
-Test count: 93 tests, all passing. 64 run against the fake system and an in-memory database; 29 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Transactions (2026-12-07).** Applying a plan now works end to end. WinRice re-reads every resource first, so nothing runs if something changed since the plan was shown, and the plan must carry the hash the user saw. It writes the journal, then runs each step: check, act, read back. If a step fails, the finished steps are undone newest first, and the system ends exactly as it was. If an undo is impossible too (a file held open for good, a resource someone else changed), the transaction is marked "needs repair", the reason is stored on the step, and new changes are refused until it is resolved. A test crashes an apply at every one of its 85 system calls, before and after each call's effect, and checks that rolling back afterwards always gives back exactly the starting state. Another applies a change to a real temp folder and registry key and restores the start byte for byte.
+
+Test count: 104 tests, all passing. 74 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 
 ### M1, the rest: the engine itself
 
-- **The journal and transactions.** Apply, with the plan hash check, the before-checks, then each step's check, action and verify. Rollback undoes completed steps in reverse.
 - **Recovery** on every start. "Needs repair" when something can't be undone, with retry, the restart hint, and "keep things as they are".
 - **Generations and retention.** The baseline, drift detection and merging, keeping 30 restore points, and pruning files that no kept point needs.
 - **The developer CLI:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor` and `resolve`, all with JSON output.
