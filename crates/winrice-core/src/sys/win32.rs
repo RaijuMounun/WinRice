@@ -354,12 +354,13 @@ fn move_into_place(from_w: &[u16], to_w: &[u16], from: &Path, to: &Path) -> SysR
 
 // ---- Registry (HKCU only) ----
 
-use super::{HkcuKey, RegKind, RegValue, Registry};
+use super::{HkcuKey, KeyNames, RegKind, RegValue, Registry};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE,
     REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_OPENED_EXISTING_KEY,
     REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-    RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryInfoKeyW,
+    RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
+    RegQueryInfoKeyW,
 };
 
 use windows_sys::Wdk::System::Registry::{
@@ -637,5 +638,67 @@ impl Registry for WinRegistry {
         let name = wide_str(name)?;
         // SAFETY: `name` is NUL-terminated.
         check(unsafe { RegDeleteValueW(k.0, name.as_ptr()) })
+    }
+
+    fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {
+        let k = open(key, KEY_READ)?;
+        Ok(KeyNames {
+            subkeys: enum_names(|i, buf, len| {
+                // SAFETY: `buf` holds `*len` u16s; unused outputs are null.
+                unsafe {
+                    RegEnumKeyExW(
+                        k.0,
+                        i,
+                        buf,
+                        len,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                }
+            })?,
+            values: enum_names(|i, buf, len| {
+                // SAFETY: `buf` holds `*len` u16s; unused outputs are null.
+                unsafe {
+                    RegEnumValueW(
+                        k.0,
+                        i,
+                        buf,
+                        len,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                }
+            })?,
+        })
+    }
+}
+
+/// Names from `RegEnumKeyExW` or `RegEnumValueW`, index by index until
+/// `ERROR_NO_MORE_ITEMS`. A name longer than the buffer grows it and is read
+/// again. Key and value names are at most 255 and 16,383 characters.
+fn enum_names(mut call: impl FnMut(u32, *mut u16, *mut u32) -> u32) -> SysResult<Vec<String>> {
+    const ERROR_MORE_DATA: u32 = 234;
+    const ERROR_NO_MORE_ITEMS: u32 = 259;
+    let mut names = Vec::new();
+    let mut buf = vec![0u16; 256];
+    let mut i = 0;
+    loop {
+        let mut len = buf.len() as u32;
+        match call(i, buf.as_mut_ptr(), &mut len) {
+            0 => {
+                let name = String::from_utf16(&buf[..len as usize]).map_err(|_| {
+                    SysError::Unsupported("a registry name that isn't UTF-16".into())
+                })?;
+                names.push(name);
+                i += 1;
+            }
+            ERROR_NO_MORE_ITEMS => return Ok(names),
+            ERROR_MORE_DATA if buf.len() < 32_768 => buf.resize(32_768, 0),
+            status => return check(status).map(|()| names),
+        }
     }
 }

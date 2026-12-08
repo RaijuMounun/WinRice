@@ -11,7 +11,7 @@
 //! Paths and names compare case-insensitively, like Windows. Clock calls are
 //! not counted: sleeping only advances the fake time.
 
-use super::{Clock, Fs, Held, HkcuKey, Node, RegValue, Registry, SysError, SysResult};
+use super::{Clock, Fs, Held, HkcuKey, KeyNames, Node, RegValue, Registry, SysError, SysResult};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -634,6 +634,27 @@ impl Registry for FakeSystem {
             }
             s.keys.remove(&k);
             Ok(())
+        })
+    }
+
+    fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {
+        let k = fold(key.as_str());
+        self.call("list_key", &key_target(key), false, |s| {
+            let Some((_, fk)) = s.keys.get(&k) else {
+                return Err(SysError::NotFound);
+            };
+            let values = fk.values.values().map(|(n, _)| n.clone()).collect();
+            let prefix = format!("{k}\\");
+            let subkeys = s
+                .keys
+                .range(prefix.clone()..)
+                .take_while(|(f, _)| f.starts_with(&prefix))
+                .filter(|(f, _)| !f[prefix.len()..].contains('\\'))
+                .filter_map(|(_, (written, _))| {
+                    written.rsplit_once('\\').map(|(_, n)| n.to_owned())
+                })
+                .collect();
+            Ok(KeyNames { subkeys, values })
         })
     }
 

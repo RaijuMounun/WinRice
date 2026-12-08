@@ -6,7 +6,7 @@ use crate::engine::observe::capture;
 use crate::engine::plan::{Snapshot, build};
 use crate::engine::txn::tests::{World, active, k};
 use crate::engine::txn::{Outcome, Request, apply};
-use crate::sys::{Fs, RegKind, RegValue};
+use crate::sys::{Fs, RegKind, RegValue, Registry};
 use std::path::Path;
 
 fn file(store: &BlobStore<'_>, data: &[u8]) -> ResourceState {
@@ -398,7 +398,7 @@ fn random_histories_keep_the_invariants() {
 
 /// Applies a restore plan and returns the new generation.
 fn restore(conn: &mut Connection, w: &World, store: &BlobStore<'_>, seq: Option<i64>) -> i64 {
-    let (plan, target) = plan_restore(conn, w.sys(), store, seq).expect("plan");
+    let (plan, target, _) = plan_restore(conn, w.sys(), store, seq).expect("plan");
     let outcome = apply(
         conn,
         w.sys(),
@@ -467,7 +467,7 @@ fn restoring_a_point_undoes_what_came_later() {
     // "As before WinRice": every managed resource back to its first-seen state.
     restore(&mut conn, &w, &store, None);
     assert_eq!(user_side(&w), pristine, "zero residue");
-    let (plan, _) = plan_restore(&conn, w.sys(), &store, None).expect("plan");
+    let (plan, _, _) = plan_restore(&conn, w.sys(), &store, None).expect("plan");
     assert!(plan.is_empty(), "nothing left to do");
 
     assert!(matches!(
@@ -503,9 +503,75 @@ fn an_apply_removes_what_the_new_desired_state_drops() {
             .contains_key(&extra)
     );
 
-    let (plan, _) = plan_restore(&conn, w.sys(), &store, Some(g2)).expect("plan");
+    let (plan, _, _) = plan_restore(&conn, w.sys(), &store, Some(g2)).expect("plan");
     assert!(
         plan.is_empty(),
         "restoring the active point changes nothing"
     );
+}
+
+/// Review finding 6 (2026-12-08, user decision): a folder or key WinRice
+/// created is kept, not emptied, when it holds things WinRice doesn't
+/// manage. Everything else still goes back, and the plan says what stayed.
+#[test]
+fn a_folder_with_foreign_files_is_kept_and_reported() {
+    let w = World::new();
+    let pristine = user_side(&w);
+    let store = w.store();
+    let mut conn = db::open_in_memory().expect("db");
+    apply_target(
+        &mut conn,
+        &w,
+        &store,
+        &config_target(&store, b"v1", Some(b"t1"), 1),
+        GenKind::Apply,
+    );
+    // YASB (or the user) puts its own things into what WinRice created.
+    w.fake
+        .put_file(r"C:\u\roaming\yasb\themes\user.css", b"mine");
+    let run = crate::sys::HkcuKey::new(r"Software\WinRice-Test\Run").expect("key");
+    let theirs = RegValue {
+        kind: RegKind::Dword,
+        data: vec![7, 0, 0, 0],
+    };
+    w.fake.set_value(&run, "Theirs", &theirs).expect("set");
+
+    let (plan, _, kept) = plan_restore(&conn, w.sys(), &store, None).expect("plan");
+    let themes = k(r"dir:{RoamingAppData}\yasb\themes");
+    let run_key = k(r"regkey:HKCU\Software\WinRice-Test\Run");
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(
+        kept.iter()
+            .any(|x| x.key == themes && x.foreign == ["user.css"])
+    );
+    assert!(
+        kept.iter()
+            .any(|x| x.key == run_key && x.foreign == ["|Theirs"])
+    );
+    assert!(!plan.is_empty(), "the rest still goes back");
+    restore(&mut conn, &w, &store, None);
+
+    // Everything WinRice did is undone; only the two holders stay, with the
+    // user's things in them.
+    assert_eq!(
+        w.fake.read(Path::new(r"C:\u\roaming\yasb\themes\user.css")),
+        Ok(b"mine".to_vec())
+    );
+    assert_eq!(w.fake.get_value(&run, "Theirs"), Ok(Some(theirs)));
+    assert!(w.fake.file(r"C:\u\roaming\yasb\themes\a.css").is_none());
+    assert_eq!(
+        w.fake.read(Path::new(r"C:\u\roaming\yasb\config.yaml")),
+        Ok(b"old config".to_vec())
+    );
+    let (again, _, kept) = plan_restore(&conn, w.sys(), &store, None).expect("plan");
+    assert!(again.is_empty(), "nothing left to do");
+    assert_eq!(kept.len(), 2, "still reported");
+
+    // Once the user's things are gone, the holders go too: zero residue.
+    w.fake
+        .remove_file(Path::new(r"C:\u\roaming\yasb\themes\user.css"))
+        .expect("remove");
+    w.fake.delete_value(&run, "Theirs").expect("delete");
+    restore(&mut conn, &w, &store, None);
+    assert_eq!(user_side(&w), pristine);
 }

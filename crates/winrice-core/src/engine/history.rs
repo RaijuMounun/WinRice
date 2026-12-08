@@ -5,7 +5,7 @@
 //! is open while these run.
 
 use super::hash::Hash;
-use super::observe::{Sys, capture, observe};
+use super::observe::{Kept, Sys, capture, keep_occupied, observe};
 use super::plan::{Plan, Snapshot, build};
 use super::resource::{ResourceKey, ResourceState};
 use super::store::BlobStore;
@@ -335,6 +335,20 @@ pub fn apply_target(conn: &Connection, desired: &Snapshot) -> EngineResult<Snaps
     Ok(target)
 }
 
+/// The plan from what is on the system now to `target`, with every folder
+/// or key that still holds other things kept (see [`keep_occupied`]).
+/// Returns the plan, the target as changed, and what was kept.
+pub fn plan_to(
+    sys: Sys<'_>,
+    store: &BlobStore<'_>,
+    mut target: Snapshot,
+) -> EngineResult<(Plan, Snapshot, Vec<Kept>)> {
+    let current = capture(sys, store, target.keys())?;
+    let kept = keep_occupied(sys, &current, &mut target)?;
+    let plan = build(&current, &target)?;
+    Ok((plan, target, kept))
+}
+
 /// The plan from what is on the system now to [`restore_target`]. Apply it
 /// with `GenKind::Restore` and `target_seq = seq`. The caller checks drift
 /// first (spec 003 §8), so manual changes are recorded before they are undone.
@@ -343,11 +357,8 @@ pub fn plan_restore(
     sys: Sys<'_>,
     store: &BlobStore<'_>,
     seq: Option<i64>,
-) -> EngineResult<(Plan, Snapshot)> {
-    let target = restore_target(conn, seq)?;
-    let current = capture(sys, store, target.keys())?;
-    let plan = build(&current, &target)?;
-    Ok((plan, target))
+) -> EngineResult<(Plan, Snapshot, Vec<Kept>)> {
+    plan_to(sys, store, restore_target(conn, seq)?)
 }
 
 /// Pins or unpins a generation: a pinned one is never pruned.

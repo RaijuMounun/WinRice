@@ -153,6 +153,122 @@ fn observe_path(sys: Sys<'_>, key: &ResourceKey) -> EngineResult<Observed> {
     }
 }
 
+/// A folder or registry key the target would remove, kept because it holds
+/// things the target doesn't remove (decision 2026-12-08, review finding 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub key: ResourceKey,
+    /// What is in it that WinRice doesn't manage: file and folder names, or
+    /// subkey names and value names (`|name`), as written.
+    pub foreign: Vec<String>,
+}
+
+/// Changes `target` so that no folder or registry key is removed while it
+/// holds anything the target doesn't remove too: such a folder or key keeps
+/// its current state (so the new generation matches the disk) and is
+/// reported with what is in it. WinRice never deletes the user's files, or
+/// YASB's own, to make a folder empty; the plan shows what stays behind.
+///
+/// `current` is what [`capture`] read for the target's keys.
+pub fn keep_occupied(
+    sys: Sys<'_>,
+    current: &Snapshot,
+    target: &mut Snapshot,
+) -> EngineResult<Vec<Kept>> {
+    let mut kept = Vec::new();
+    // Keeping a folder keeps its parent too; repeat until nothing changes.
+    loop {
+        let removals: Vec<ResourceKey> = target
+            .iter()
+            .filter(|(key, state)| {
+                **state == ResourceState::Absent
+                    && matches!(
+                        current.get(*key),
+                        Some(ResourceState::Dir | ResourceState::RegKey)
+                    )
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut changed = false;
+        for key in removals {
+            let foreign = foreign_entries(sys, current, target, &key)?;
+            if foreign.is_empty() {
+                continue;
+            }
+            let now = current.get(&key).cloned().unwrap_or(ResourceState::Absent);
+            target.insert(key.clone(), now);
+            kept.push(Kept { key, foreign });
+            changed = true;
+        }
+        if !changed {
+            return Ok(kept);
+        }
+    }
+}
+
+/// The entries of folder or key `key` that the target leaves in place.
+fn foreign_entries(
+    sys: Sys<'_>,
+    current: &Snapshot,
+    target: &Snapshot,
+    key: &ResourceKey,
+) -> EngineResult<Vec<String>> {
+    // Removed by this target: listed as absent and present now.
+    let goes = |child: &str| {
+        ResourceKey::parse(child).is_ok_and(|k| {
+            target.get(&k) == Some(&ResourceState::Absent)
+                && current.get(&k).is_some_and(|s| *s != ResourceState::Absent)
+        })
+    };
+    let mut foreign = Vec::new();
+    match key.kind() {
+        KeyKind::Dir => {
+            let vpath = key
+                .path()
+                .ok_or_else(|| EngineError::BadState(format!("{key} has no path")))?;
+            let path = sys.roots.resolve(sys.fs, vpath)?;
+            let names = match sys.fs.list_dir(&path) {
+                Ok(names) => names,
+                Err(SysError::NotFound) => return Ok(foreign),
+                Err(e) => return Err(e.into()),
+            };
+            let base = &key.as_str()["dir:".len()..];
+            for name in names {
+                let (file, dir) = (
+                    format!("file:{base}\\{name}"),
+                    format!("dir:{base}\\{name}"),
+                );
+                if !goes(&file) && !goes(&dir) {
+                    foreign.push(name);
+                }
+            }
+        }
+        KeyKind::RegKey => {
+            let reg_key = key
+                .hkcu_key()
+                .ok_or_else(|| EngineError::BadState(format!("{key} has no registry key")))?;
+            let names = match sys.reg.list_key(reg_key) {
+                Ok(names) => names,
+                Err(SysError::NotFound) => return Ok(foreign),
+                Err(e) => return Err(e.into()),
+            };
+            let base = &key.as_str()["regkey:".len()..];
+            for sub in names.subkeys {
+                if !goes(&format!("regkey:{base}\\{sub}")) {
+                    foreign.push(sub);
+                }
+            }
+            for value in names.values {
+                if !goes(&format!("regval:{base}|{value}")) {
+                    foreign.push(format!("|{value}"));
+                }
+            }
+        }
+        KeyKind::File | KeyKind::RegValue => {}
+    }
+    Ok(foreign)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

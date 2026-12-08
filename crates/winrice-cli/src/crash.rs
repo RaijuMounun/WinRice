@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::path::Path;
-use winrice_core::sys::{Fs, Held, HkcuKey, Node, RegValue, Registry, SysResult};
+use winrice_core::sys::{Fs, Held, HkcuKey, KeyNames, Node, RegValue, Registry, SysResult};
 
 #[derive(Debug)]
 pub struct Crashing<'a> {
@@ -76,5 +76,8 @@ impl Registry for Crashing<'_> {
     }
     fn delete_value(&self, key: &HkcuKey, name: &str) -> SysResult<()> {
         self.after(self.reg.delete_value(key, name))
+    }
+    fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {
+        self.after(self.reg.list_key(key))
     }
 }

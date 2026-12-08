@@ -171,6 +171,36 @@ fn missing_keys(b: &dyn Backend) {
     assert_eq!(reg.delete_value(&gone, "x"), Err(SysError::NotFound));
 }
 
+/// `list_key` names subkeys and values as written, the default value as ""
+/// (review finding 6).
+fn list_key_names_subkeys_and_values(b: &dyn Backend) {
+    let (reg, root) = (b.reg(), b.root());
+    assert_eq!(reg.list_key(root), Ok(Default::default()));
+    let v = RegValue {
+        kind: RegKind::Dword,
+        data: vec![1, 0, 0, 0],
+    };
+    reg.create_key(&root.join("Sub").expect("key"))
+        .expect("create");
+    reg.create_key(&root.join("Sub").expect("key").join("deep").expect("key"))
+        .expect("create");
+    reg.set_value(root, "Accent", &v).expect("set");
+    reg.set_value(root, "", &v).expect("set default");
+    let mut names = reg.list_key(root).expect("list");
+    names.values.sort();
+    assert_eq!(names.subkeys, vec!["Sub".to_owned()], "direct subkeys only");
+    assert_eq!(names.values, vec![String::new(), "Accent".to_owned()]);
+    assert_eq!(
+        reg.list_key(&root.join("gone").expect("key")),
+        Err(SysError::NotFound)
+    );
+    // Leave the key empty for the backend's cleanup.
+    reg.delete_key(&root.join("Sub").expect("key").join("deep").expect("key"))
+        .expect("delete");
+    reg.delete_key(&root.join("Sub").expect("key"))
+        .expect("delete");
+}
+
 macro_rules! contract {
     ($($check:ident),* $(,)?) => {
         mod fake {
@@ -198,4 +228,5 @@ contract!(
     values_are_stored_exactly,
     value_names_ignore_case,
     missing_keys,
+    list_key_names_subkeys_and_values,
 );

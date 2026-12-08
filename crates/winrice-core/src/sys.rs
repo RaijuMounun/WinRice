@@ -184,6 +184,16 @@ pub trait Registry: std::fmt::Debug {
     fn get_value(&self, key: &HkcuKey, name: &str) -> SysResult<Option<RegValue>>;
     fn set_value(&self, key: &HkcuKey, name: &str, value: &RegValue) -> SysResult<()>;
     fn delete_value(&self, key: &HkcuKey, name: &str) -> SysResult<()>;
+    /// The names of a key's subkeys and values, as written; the default
+    /// value is named "".
+    fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames>;
+}
+
+/// What [`Registry::list_key`] returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyNames {
+    pub subkeys: Vec<String>,
+    pub values: Vec<String>,
 }
 
 /// Time, for retries and log rotation only. Ordering never depends on it

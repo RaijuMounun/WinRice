@@ -99,7 +99,7 @@ mod app {
     use winrice_core::engine::hash::Hash;
     use winrice_core::engine::history::{self, GenInfo};
     use winrice_core::engine::lock::StateLock;
-    use winrice_core::engine::observe::{Sys, capture};
+    use winrice_core::engine::observe::{Kept, Sys, capture};
     use winrice_core::engine::plan::{Plan, Snapshot, build};
     use winrice_core::engine::recovery::{self, Recovery};
     use winrice_core::engine::resource::{ResourceKey, ResourceState, Roots};
@@ -398,8 +398,7 @@ mod app {
                 }
                 let wanted = desired::load(desired, &store)?;
                 let target = history::apply_target(&conn, &wanted).map_err(err)?;
-                let current = capture(sys, &store, target.keys()).map_err(err)?;
-                let plan = build(&current, &target).map_err(|e| e.to_string())?;
+                let (plan, target, kept) = history::plan_to(sys, &store, target).map_err(err)?;
                 let id = save_plan(
                     state,
                     &plan,
@@ -409,7 +408,7 @@ mod app {
                         target,
                     },
                 )?;
-                show_plan(cli.json, &plan, &id, &start);
+                show_plan(cli.json, &plan, &id, &kept, &start);
                 Ok(ExitCode::SUCCESS)
             }
             Command::Rollback { to } => {
@@ -423,7 +422,8 @@ mod app {
                             format!("{n:?}: a restore point number or \"pristine\"")
                         })?),
                     };
-                let (plan, target) = history::plan_restore(&conn, sys, &store, seq).map_err(err)?;
+                let (plan, target, kept) =
+                    history::plan_restore(&conn, sys, &store, seq).map_err(err)?;
                 let id = save_plan(
                     state,
                     &plan,
@@ -433,7 +433,7 @@ mod app {
                         target,
                     },
                 )?;
-                show_plan(cli.json, &plan, &id, &start);
+                show_plan(cli.json, &plan, &id, &kept, &start);
                 Ok(ExitCode::SUCCESS)
             }
             Command::Apply { plan_id, hash } => {
@@ -640,13 +640,31 @@ mod app {
         history::active(conn).map_err(err)
     }
 
-    fn show_plan(json: bool, plan: &Plan, id: &str, start: &Value) {
+    fn show_plan(json: bool, plan: &Plan, id: &str, kept: &[Kept], start: &Value) {
         let (steps, text) = describe(plan);
+        let kept_json: Vec<Value> = kept
+            .iter()
+            .map(|k| json!({ "key": k.key.as_str(), "foreign": k.foreign }))
+            .collect();
+        let mut kept_text = String::new();
+        for k in kept {
+            kept_text.push_str(&format!(
+                "kept, it holds things WinRice doesn't manage: {} ({})\n",
+                k.key,
+                k.foreign.join(", ")
+            ));
+        }
         print(
             json,
-            &json!({ "plan": id, "hash": plan.hash.to_hex(), "steps": steps, "start": start }),
+            &json!({
+                "plan": id,
+                "hash": plan.hash.to_hex(),
+                "steps": steps,
+                "kept": kept_json,
+                "start": start,
+            }),
             &format!(
-                "plan {id} ({} steps):\n{text}apply with:\n  winrice ... apply {id} --hash {}",
+                "plan {id} ({} steps):\n{text}{kept_text}apply with:\n  winrice ... apply {id} --hash {}",
                 plan.steps.len(),
                 plan.hash.to_hex()
             ),
