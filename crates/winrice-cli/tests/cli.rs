@@ -1,0 +1,267 @@
+//! The developer CLI end to end, as a separate process on the real disk and
+//! registry: a temp root, a temp state folder and a test key under
+//! `HKCU\Software\WinRice-Test` (spec 003 §9, §11).
+#![cfg(windows)]
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Env {
+    dir: tempfile::TempDir,
+    reg: String,
+}
+
+impl Env {
+    fn new(name: &str) -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let reg = format!("Cli-{name}-{}", std::process::id());
+        let env = Self { dir, reg };
+        env.reg_delete();
+        // The CLI creates the three roots at start; they exist on a real system.
+        for root in ["Profile", "LocalAppData", r"RoamingAppData\yasb"] {
+            std::fs::create_dir_all(env.root().join(root)).expect("dirs");
+        }
+        std::fs::write(env.config(), b"original").expect("seed");
+        std::fs::write(env.dir.path().join("new.yaml"), b"from the pack").expect("pack file");
+        let reg_key = format!(r"HKCU\\Software\\WinRice-Test\\{}", env.reg);
+        let desired = format!(
+            r#"{{ "resources": [
+                {{ "key": "dir:{{RoamingAppData}}\\yasb" }},
+                {{ "key": "file:{{RoamingAppData}}\\yasb\\config.yaml", "from": "new.yaml" }},
+                {{ "key": "dir:{{RoamingAppData}}\\yasb\\themes" }},
+                {{ "key": "regkey:HKCU\\Software\\WinRice-Test" }},
+                {{ "key": "regkey:{reg_key}" }},
+                {{ "key": "regval:{reg_key}|Mode", "type": "dword", "value": 2 }}
+            ] }}"#
+        );
+        std::fs::write(env.desired(), desired).expect("desired");
+        env
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("root")
+    }
+    fn state(&self) -> PathBuf {
+        self.dir.path().join("state")
+    }
+    fn desired(&self) -> PathBuf {
+        self.dir.path().join("desired.json")
+    }
+    fn config(&self) -> PathBuf {
+        self.root().join(r"RoamingAppData\yasb\config.yaml")
+    }
+
+    fn run(&self, args: &[&str]) -> (Output, Value) {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_winrice"));
+        cmd.arg("--state-dir")
+            .arg(self.state())
+            .arg("--root")
+            .arg(self.root())
+            .arg("--json")
+            .args(args);
+        let out = cmd.output().expect("runs");
+        let json = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out, json)
+    }
+
+    fn reg_value(&self) -> Option<String> {
+        let out = Command::new("reg")
+            .args([
+                "query",
+                &format!(r"HKCU\Software\WinRice-Test\{}", self.reg),
+                "/v",
+                "Mode",
+            ])
+            .output()
+            .expect("reg");
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn reg_delete(&self) {
+        let _ = Command::new("reg")
+            .args([
+                "delete",
+                &format!(r"HKCU\Software\WinRice-Test\{}", self.reg),
+                "/f",
+            ])
+            .output();
+    }
+
+    /// Plans the desired file and applies it.
+    fn plan_and_apply(&self, args: &[&str]) -> (Output, Value) {
+        let (out, plan) = self.run(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let id = plan["plan"].as_str().expect("plan id").to_owned();
+        let hash = plan["hash"].as_str().expect("hash").to_owned();
+        self.run(&["apply", &id, "--hash", &hash])
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        self.reg_delete();
+    }
+}
+
+fn desired_arg(env: &Env) -> String {
+    env.desired().to_string_lossy().into_owned()
+}
+
+fn tree(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    fn walk(p: &Path, base: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(p).expect("list").flatten() {
+            let path = e.path();
+            let rel = path
+                .strip_prefix(base)
+                .expect("under base")
+                .display()
+                .to_string();
+            if path.is_dir() {
+                out.push(format!("{rel}\\"));
+                walk(&path, base, out);
+            } else {
+                out.push(format!(
+                    "{rel} {}",
+                    String::from_utf8_lossy(&std::fs::read(&path).expect("read"))
+                ));
+            }
+        }
+    }
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn plan_apply_drift_rollback_doctor() {
+    let env = Env::new("flow");
+    let pristine = tree(&env.root());
+    let desired = desired_arg(&env);
+
+    let (out, applied) = env.plan_and_apply(&["plan", &desired]);
+    assert!(out.status.success(), "{applied}");
+    assert_eq!(std::fs::read(env.config()).expect("read"), b"from the pack");
+    assert!(env.reg_value().expect("value").contains("0x2"));
+    let first = applied["committed"]["seq"].as_i64().expect("seq");
+
+    // A wrong hash runs nothing.
+    let (_, plan) = env.run(&["rollback", "pristine"]);
+    let id = plan["plan"].as_str().expect("id").to_owned();
+    let (out, _) = env.run(&["apply", &id, "--hash", &"0".repeat(64)]);
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read(env.config()).expect("read"), b"from the pack");
+
+    // A manual edit is noticed at the next start and recorded.
+    std::fs::write(env.config(), b"edited by hand").expect("edit");
+    let (out, status) = env.run(&["status"]);
+    assert!(out.status.success());
+    let drift = status["start"]["drift_recorded"]
+        .as_i64()
+        .expect("drift recorded");
+    assert!(drift > first);
+    assert_eq!(status["active"].as_i64(), Some(drift));
+
+    // Back to before WinRice: the untouched tree and no registry value.
+    let (out, plan) = env.run(&["rollback", "pristine"]);
+    assert!(out.status.success());
+    let id = plan["plan"].as_str().expect("id").to_owned();
+    let hash = plan["hash"].as_str().expect("hash").to_owned();
+    let (out, done) = env.run(&["apply", &id, "--hash", &hash]);
+    assert!(out.status.success(), "{done}");
+    assert_eq!(tree(&env.root()), pristine);
+    assert_eq!(env.reg_value(), None);
+
+    // And forward again to the manually edited point.
+    let (out, plan) = env.run(&["rollback", &drift.to_string()]);
+    assert!(out.status.success());
+    let id = plan["plan"].as_str().expect("id").to_owned();
+    let hash = plan["hash"].as_str().expect("hash").to_owned();
+    let (out, _) = env.run(&["apply", &id, "--hash", &hash]);
+    assert!(out.status.success());
+    assert_eq!(
+        std::fs::read(env.config()).expect("read"),
+        b"edited by hand"
+    );
+
+    let (out, history) = env.run(&["history"]);
+    assert!(out.status.success());
+    assert!(history.as_array().expect("list").len() >= 4);
+    let (out, doctor) = env.run(&["doctor"]);
+    assert!(out.status.success(), "{doctor}");
+    assert_eq!(doctor["problems"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn refuses_the_real_profile_and_other_registry_keys() {
+    let env = Env::new("guard");
+    let profile = std::env::var("USERPROFILE").expect("USERPROFILE");
+    let out = Command::new(env!("CARGO_BIN_EXE_winrice"))
+        .args(["--state-dir"])
+        .arg(env.state())
+        .args(["--root", &profile, "status"])
+        .output()
+        .expect("runs");
+    assert!(!out.status.success());
+
+    std::fs::write(
+        env.desired(),
+        r#"{ "resources": [ { "key": "regkey:HKCU\\Software\\Microsoft\\X" } ] }"#,
+    )
+    .expect("desired");
+    let (out, _) = env.run(&["plan", &desired_arg(&env)]);
+    assert!(!out.status.success(), "only the test key is allowed");
+}
+
+/// `--crash-after n` kills the process at every call of an apply in turn; the
+/// next start recovers to exactly the start (spec 003 §11, §12).
+#[cfg(feature = "crash-test")]
+#[test]
+fn a_killed_apply_is_recovered_at_the_next_start() {
+    let mut rollbacks = 0;
+    for n in 1.. {
+        let env = Env::new(&format!("crash{n}"));
+        let pristine = tree(&env.root());
+        let (out, plan) = env.run(&["plan", &desired_arg(&env)]);
+        assert!(out.status.success());
+        let id = plan["plan"].as_str().expect("id").to_owned();
+        let hash = plan["hash"].as_str().expect("hash").to_owned();
+        let (out, _) = env.run(&[
+            "--crash-after",
+            &n.to_string(),
+            "apply",
+            &id,
+            "--hash",
+            &hash,
+        ]);
+        if out.status.success() {
+            break; // the apply finished in fewer calls than n
+        }
+        let (out, status) = env.run(&["status"]);
+        assert!(out.status.success(), "{status}");
+        let rolled_back = status["start"]["recovered"]["txn"].is_i64();
+        if rolled_back {
+            rollbacks += 1;
+            assert_eq!(tree(&env.root()), pristine, "crash after {n}");
+            assert_eq!(env.reg_value(), None, "crash after {n}");
+        } else {
+            // Killed before the journal was written, or after the commit.
+            let t = tree(&env.root());
+            assert!(
+                t == pristine || std::fs::read(env.config()).expect("read") == b"from the pack",
+                "crash after {n}: {t:?} {status}"
+            );
+        }
+    }
+    assert!(
+        rollbacks >= 10,
+        "the crash points must hit the middle of the apply"
+    );
+}

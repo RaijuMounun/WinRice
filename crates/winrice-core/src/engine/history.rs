@@ -33,6 +33,13 @@ pub struct GenInfo {
     pub pinned: bool,
 }
 
+/// The active generation, if any.
+pub fn active(conn: &Connection) -> EngineResult<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT seq FROM active", [], |r| r.get(0))
+        .optional()?)
+}
+
 /// Every generation, newest first.
 pub fn generations(conn: &Connection) -> EngineResult<Vec<GenInfo>> {
     let mut q = conn.prepare(
@@ -230,7 +237,7 @@ pub fn prune(conn: &mut Connection, store: &BlobStore<'_>, keep: usize) -> Engin
 
 /// Every blob a remaining generation, a first-seen state or an unfinished
 /// transaction refers to.
-fn referenced_blobs(conn: &Connection) -> EngineResult<BTreeSet<Hash>> {
+pub fn referenced_blobs(conn: &Connection) -> EngineResult<BTreeSet<Hash>> {
     let mut states: Vec<String> = {
         let mut q = conn
             .prepare("SELECT state FROM generation_entries UNION SELECT state FROM first_seen")?;

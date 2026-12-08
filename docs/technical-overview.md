@@ -142,7 +142,9 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 **Restoring a point (2026-12-08).** WinRice remembers how each file and registry value was before it first touched it. Restoring an older point therefore also removes things installed after that point, and "as before WinRice" puts everything back to the untouched state. The randomized test restores random points and checks each result exactly.
 
-Test count: 116 tests, all passing. 86 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Developer command line (2026-12-08).** A `winrice` command-line tool now drives the engine for testing: plan a desired state, apply it, list restore points, roll back (also to "as before WinRice"), check the store and resolve a blocked repair. It only works on test folders and a test registry key, never on the real profile. A test runs it as a separate program through a whole session; another kills it at every step of an apply and checks the next start puts everything back exactly.
+
+Test count: 118 tests, all passing. 86 run against the fake system and an in-memory database; 32 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 

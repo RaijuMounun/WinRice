@@ -156,7 +156,9 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **Bir noktaya geri dönmek (2026-12-08).** WinRice her dosyanın ve kayıt defteri değerinin, ona ilk dokunmadan önce nasıl olduğunu hatırlıyor. Bu yüzden eski bir noktaya dönmek o noktadan sonra kurulanları da kaldırıyor; "WinRice'tan önceki hal" ise her şeyi dokunulmamış haline getiriyor. Rastgele test, rastgele noktalara dönüp her sonucu tam olarak kontrol ediyor.
 
-Test sayısı: 116 test, hepsi geçiyor. 86'sı sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Geliştirici komut satırı (2026-12-08).** Artık motoru test için kullanan bir `winrice` komut satırı aracı var: istenen durumu planlamak, uygulamak, geri dönüş noktalarını listelemek, geri dönmek ("WinRice'tan önceki hal"e de), depoyu kontrol etmek ve takılmış bir onarımı çözmek. Sadece test klasörlerinde ve bir test kayıt defteri anahtarında çalışıyor, gerçek profile asla dokunmuyor. Bir test onu ayrı bir program olarak baştan sona bir oturumda çalıştırıyor; bir başkası uygulamayı her adımında öldürüp bir sonraki açılışın her şeyi tam olarak geri koyduğunu kontrol ediyor.
+
+Test sayısı: 118 test, hepsi geçiyor. 86'sı sahte sistem ve bellekteki veritabanıyla, 32'si gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 

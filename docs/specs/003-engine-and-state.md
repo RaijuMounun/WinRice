@@ -132,11 +132,12 @@ Drift is any managed resource whose current state differs from the active genera
 `winrice --state-dir <dir> --root <dir> <command>` (both required in M1; the CLI refuses the real profile):
 - `plan <desired.json>`: reads a desired-state file (a list of resource keys with file paths or registry values), prints the plan and its id and hash.
 - `apply <plan id> --hash <hash>`
-- `rollback <seq>`: builds and prints the plan to generation `seq`; applies it with `--hash`.
+- `rollback <seq|pristine>`: builds and prints the plan to generation `seq`, or to "as before WinRice"; applies it with `apply <id> --hash`.
 - `status`: active generation, drift, `needs_repair` details.
 - `history`: generations, newest first.
 - `resolve --retry` / `resolve --keep-as-is`: re-run recovery, or take the last-resort way out (section 7).
 - `doctor`: checks the store (every referenced blob exists and matches its hash) and the schema version.
+- Plans are saved under `<state>\plans\<id>.json`. `apply` rebuilds the plan from the current system and refuses if the hash differs. Exit codes: 0 done, 1 error or refused, 3 rolled back, 4 needs repair (added 2026-12-08).
 - `--json` on every command for scripts and agents. A test-only build flag adds `--crash-after <n>`, which aborts after the n-th system call so crash recovery can be exercised from the command line.
 
 ## 12. Acceptance

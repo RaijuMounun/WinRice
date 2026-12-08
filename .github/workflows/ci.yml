@@ -33,6 +33,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # Kills `winrice apply` at every system call (spec 003 section 12).
+      - run: cargo test -p winrice-cli --features crash-test --locked
 
   # winrice-core must keep building off Windows, for fuzzing the pack parsers
   # (ADR 0009 level 6). Runs every test that doesn't need Windows: the engine

@@ -2,7 +2,8 @@
 //! `synchronous=FULL`, so a committed transaction survives a power loss.
 
 use super::{EngineError, EngineResult};
-use rusqlite::{Connection, OptionalExtension};
+pub use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 use std::path::Path;
 
 /// The schema this version writes. A newer one is refused, never modified.

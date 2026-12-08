@@ -1,17 +1,596 @@
-//! `winrice` developer CLI. Commands (validate, plan, apply, rollback, status,
-//! history, doctor) arrive with the milestones that build them.
+//! `winrice` developer CLI (spec 003 §11, ADR 0009). Drives the engine on a
+//! test root only: every known folder points under `--root`, the state lives
+//! in `--state-dir`, and registry keys must be under `HKCU\Software\WinRice-Test`.
+//! Not shipped in the installer.
 
+#[cfg(windows)]
+mod crash;
+#[cfg(windows)]
+mod desired;
+
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[derive(Debug, Parser)]
+#[command(name = "winrice", version, about = "WinRice engine developer CLI")]
+struct Cli {
+    /// WinRice's state folder (database, store, lock). Never the real one.
+    #[arg(long)]
+    state_dir: PathBuf,
+    /// Test root: {Profile}, {RoamingAppData} and {LocalAppData} point to
+    /// Profile, RoamingAppData and LocalAppData under it.
+    #[arg(long)]
+    root: PathBuf,
+    /// Machine-readable output.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Test builds: abort after the n-th file or registry call.
+    #[cfg(feature = "crash-test")]
+    #[arg(long)]
+    crash_after: Option<u64>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Plan the change to a desired-state file; prints the plan id and hash.
+    Plan { desired: PathBuf },
+    /// Apply a plan made by `plan` or `rollback`.
+    Apply {
+        plan_id: String,
+        /// The hash `plan` printed: what runs must be what was shown.
+        #[arg(long)]
+        hash: String,
+    },
+    /// Plan a return to restore point SEQ ("pristine": as before WinRice).
+    /// Apply the plan with `apply`.
+    Rollback { to: String },
+    /// Active restore point, drift and "needs repair" details.
+    Status,
+    /// Restore points, newest first.
+    History,
+    /// Check the store and the schema.
+    Doctor,
+    /// Leave "needs repair": run recovery again, or keep things as they are.
+    Resolve {
+        #[arg(long, conflicts_with = "keep_as_is")]
+        retry: bool,
+        #[arg(long)]
+        keep_as_is: bool,
+    },
+}
+
+#[cfg(not(windows))]
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("--version" | "-V") => {
-            println!("winrice {}", winrice_core::VERSION);
-            ExitCode::SUCCESS
+    let _ = Cli::parse();
+    eprintln!("winrice: the engine CLI runs on Windows only");
+    ExitCode::FAILURE
+}
+
+#[cfg(windows)]
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match app::run(&cli) {
+        Ok(code) => code,
+        Err(e) => {
+            if cli.json {
+                println!("{}", serde_json::json!({ "error": e }));
+            } else {
+                eprintln!("winrice: {e}");
+            }
+            ExitCode::FAILURE
         }
-        _ => {
-            eprintln!("usage: winrice --version");
-            ExitCode::from(2)
+    }
+}
+
+#[cfg(windows)]
+mod app {
+    use super::{Cli, Command};
+    use crate::crash::Crashing;
+    use crate::desired;
+    use serde_json::{Value, json};
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+    use std::process::ExitCode;
+    use winrice_core::engine::EngineError;
+    use winrice_core::engine::db::{self, Connection};
+    use winrice_core::engine::hash::Hash;
+    use winrice_core::engine::history::{self, GenInfo};
+    use winrice_core::engine::lock::StateLock;
+    use winrice_core::engine::observe::{Sys, capture};
+    use winrice_core::engine::plan::{Plan, Snapshot, build};
+    use winrice_core::engine::recovery::{self, Recovery};
+    use winrice_core::engine::resource::{ResourceKey, ResourceState, Roots};
+    use winrice_core::engine::store::BlobStore;
+    use winrice_core::engine::txn::{self, GenKind, GenLabel, Outcome, Request};
+    use winrice_core::sys::SystemClock;
+    use winrice_core::sys::win32::{WinFs, WinRegistry};
+
+    /// Exit codes besides 0 (success) and 1 (error).
+    const EXIT_ROLLED_BACK: u8 = 3;
+    const EXIT_NEEDS_REPAIR: u8 = 4;
+
+    type Res<T> = Result<T, String>;
+
+    fn err(e: EngineError) -> String {
+        e.to_string()
+    }
+
+    /// Refuses a root or state folder that is, or contains, a real profile
+    /// folder: the M1 CLI never touches the real profile (spec 003 §11).
+    fn check_test_paths(root: &Path, state_dir: &Path) -> Res<()> {
+        let abs = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
+        let (root, state_dir) = (abs(root)?, abs(state_dir)?);
+        for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+            let Some(real) = std::env::var_os(var).map(PathBuf::from) else {
+                continue;
+            };
+            for (what, p) in [("--root", &root), ("--state-dir", &state_dir)] {
+                if real.starts_with(p) {
+                    return Err(format!(
+                        "{what} {} contains the real {var} folder; use a test folder",
+                        p.display()
+                    ));
+                }
+            }
         }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let real_state = PathBuf::from(local).join("io.github.raijumounun.winrice");
+            if state_dir.starts_with(&real_state) {
+                return Err("--state-dir is the real WinRice state folder".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn print(json: bool, value: &Value, text: &str) {
+        if json {
+            println!("{value}");
+        } else {
+            println!("{text}");
+        }
+    }
+
+    fn label(kind: GenKind, key: &str, args: Value) -> GenLabel {
+        GenLabel {
+            kind,
+            label_key: key.into(),
+            label_args: args.to_string(),
+        }
+    }
+
+    /// A plan waiting for `apply`, saved in `<state>\plans`.
+    #[derive(Debug)]
+    struct Saved {
+        kind: GenKind,
+        target_seq: Option<i64>,
+        target: Snapshot,
+    }
+
+    fn plans_dir(state: &Path) -> PathBuf {
+        state.join("plans")
+    }
+
+    fn plan_id(hash: &Hash) -> String {
+        hash.to_hex()[..12].to_owned()
+    }
+
+    fn save_plan(state: &Path, plan: &Plan, saved: &Saved) -> Res<String> {
+        let id = plan_id(&plan.hash);
+        let target: serde_json::Map<String, Value> = saved
+            .target
+            .iter()
+            .map(|(k, s)| (k.as_str().to_owned(), Value::String(s.to_db())))
+            .collect();
+        let doc = json!({
+            "kind": match saved.kind { GenKind::Restore => "restore", _ => "apply" },
+            "target_seq": saved.target_seq,
+            "hash": plan.hash.to_hex(),
+            "target": target,
+        });
+        let dir = plans_dir(state);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("{id}.json")), doc.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    fn load_plan(state: &Path, id: &str) -> Res<Saved> {
+        if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("{id:?} is not a plan id"));
+        }
+        let path = plans_dir(state).join(format!("{id}.json"));
+        let text = std::fs::read_to_string(&path).map_err(|_| format!("no saved plan {id}"))?;
+        let doc: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let bad = || format!("saved plan {id} is damaged");
+        let kind = match doc["kind"].as_str() {
+            Some("restore") => GenKind::Restore,
+            Some("apply") => GenKind::Apply,
+            _ => return Err(bad()),
+        };
+        let mut target = Snapshot::new();
+        for (k, v) in doc["target"].as_object().ok_or_else(bad)? {
+            target.insert(
+                ResourceKey::parse(k).map_err(|_| bad())?,
+                ResourceState::from_db(v.as_str().ok_or_else(bad)?).ok_or_else(bad)?,
+            );
+        }
+        Ok(Saved {
+            kind,
+            target_seq: doc["target_seq"].as_i64(),
+            target,
+        })
+    }
+
+    fn describe(plan: &Plan) -> (Value, String) {
+        let steps: Vec<Value> = plan
+            .steps
+            .iter()
+            .map(|s| {
+                json!({
+                    "kind": s.kind.name(),
+                    "key": s.key.as_str(),
+                    "before": s.before.to_db(),
+                    "after": s.after.to_db(),
+                })
+            })
+            .collect();
+        let mut text = String::new();
+        for (i, s) in plan.steps.iter().enumerate() {
+            text.push_str(&format!("  {:>3}. {} {}\n", i + 1, s.kind.name(), s.key));
+        }
+        if plan.steps.is_empty() {
+            text.push_str("  (nothing to do)\n");
+        }
+        (Value::Array(steps), text)
+    }
+
+    fn gen_json(g: &GenInfo, active: Option<i64>) -> Value {
+        json!({
+            "seq": g.seq,
+            "kind": g.kind,
+            "label_key": g.label_key,
+            "created_at": g.created_at,
+            "pinned": g.pinned,
+            "active": Some(g.seq) == active,
+        })
+    }
+
+    pub fn run(cli: &Cli) -> Res<ExitCode> {
+        check_test_paths(&cli.root, &cli.state_dir)?;
+        let state = &cli.state_dir;
+        std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
+        let roots = Roots {
+            profile: cli.root.join("Profile"),
+            roaming_app_data: cli.root.join("RoamingAppData"),
+            local_app_data: cli.root.join("LocalAppData"),
+            state: state.clone(),
+        };
+        for p in [
+            &roots.profile,
+            &roots.roaming_app_data,
+            &roots.local_app_data,
+        ] {
+            std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+
+        let (fs, reg, clock) = (WinFs, WinRegistry, SystemClock);
+        #[cfg(feature = "crash-test")]
+        let left = cli.crash_after;
+        #[cfg(not(feature = "crash-test"))]
+        let left = None;
+        let sys_impl = Crashing {
+            fs: &fs,
+            reg: &reg,
+            left: Cell::new(left),
+        };
+        let sys = Sys {
+            fs: &sys_impl,
+            reg: &sys_impl,
+            clock: &clock,
+            roots: &roots,
+        };
+
+        // Start-up, in spec order: lock, database, recovery, drift.
+        let _lock = StateLock::acquire(&fs, state).map_err(err)?;
+        let mut conn = db::open(&state.join("winrice.db")).map_err(err)?;
+        let store = BlobStore::open(&sys_impl, &clock, &state.join("store")).map_err(err)?;
+        let recovered = recovery::recover(&mut conn, sys, &store).map_err(err)?;
+        let blocked = matches!(recovered, Recovery::NeedsRepair(_));
+        let drift = if blocked {
+            None
+        } else {
+            history::check_drift(&mut conn, sys, &store).map_err(err)?
+        };
+        let start = json!({
+            "recovered": match &recovered {
+                Recovery::Clean => Value::Null,
+                Recovery::RolledBack { txn, drift_seq } => json!({ "txn": txn, "kept_changes": drift_seq }),
+                Recovery::NeedsRepair(info) => json!({ "needs_repair": info.txn }),
+            },
+            "drift_recorded": drift,
+        });
+        if !cli.json {
+            if let Recovery::RolledBack { txn, .. } = &recovered {
+                eprintln!("recovered: unfinished transaction {txn} was rolled back");
+            }
+            if let Some(seq) = drift {
+                eprintln!("manual changes found: recorded as restore point {seq}");
+            }
+        }
+
+        match &cli.command {
+            Command::Plan { desired } => {
+                if blocked {
+                    return blocked_exit(&conn, cli.json);
+                }
+                let target = desired::load(desired, &store)?;
+                let current = capture(sys, &store, target.keys()).map_err(err)?;
+                let plan = build(&current, &target).map_err(|e| e.to_string())?;
+                let id = save_plan(
+                    state,
+                    &plan,
+                    &Saved {
+                        kind: GenKind::Apply,
+                        target_seq: None,
+                        target,
+                    },
+                )?;
+                show_plan(cli.json, &plan, &id, &start);
+                Ok(ExitCode::SUCCESS)
+            }
+            Command::Rollback { to } => {
+                if blocked {
+                    return blocked_exit(&conn, cli.json);
+                }
+                let seq =
+                    match to.as_str() {
+                        "pristine" => None,
+                        n => Some(n.parse::<i64>().map_err(|_| {
+                            format!("{n:?}: a restore point number or \"pristine\"")
+                        })?),
+                    };
+                let (plan, target) = history::plan_restore(&conn, sys, &store, seq).map_err(err)?;
+                let id = save_plan(
+                    state,
+                    &plan,
+                    &Saved {
+                        kind: GenKind::Restore,
+                        target_seq: seq,
+                        target,
+                    },
+                )?;
+                show_plan(cli.json, &plan, &id, &start);
+                Ok(ExitCode::SUCCESS)
+            }
+            Command::Apply { plan_id, hash } => {
+                if blocked {
+                    return blocked_exit(&conn, cli.json);
+                }
+                let shown = Hash::parse(hash)
+                    .ok_or("--hash must be the 64-character hash `plan` printed")?;
+                let saved = load_plan(state, plan_id)?;
+                // Built again from what is there now: if anything changed since
+                // the plan was shown, its hash differs and nothing runs.
+                let current = capture(sys, &store, saved.target.keys()).map_err(err)?;
+                let plan = build(&current, &saved.target).map_err(|e| e.to_string())?;
+                let label = match saved.kind {
+                    GenKind::Restore => label(
+                        GenKind::Restore,
+                        "history.restored",
+                        json!({ "seq": saved.target_seq }),
+                    ),
+                    _ => label(GenKind::Apply, "history.applied", json!({})),
+                };
+                let outcome = txn::apply(
+                    &mut conn,
+                    sys,
+                    &store,
+                    &Request {
+                        plan: &plan,
+                        shown_hash: &shown,
+                        target: &saved.target,
+                        label,
+                        target_seq: saved.target_seq,
+                    },
+                )
+                .map_err(err)?;
+                let _ = std::fs::remove_file(plans_dir(state).join(format!("{plan_id}.json")));
+                match outcome {
+                    Outcome::Committed { txn, seq } => {
+                        let keep = history::retention(&conn).map_err(err)?;
+                        let pruned = history::prune(&mut conn, &store, keep).map_err(err)?;
+                        print(
+                            cli.json,
+                            &json!({ "committed": { "txn": txn, "seq": seq }, "pruned": pruned.generations, "start": start }),
+                            &format!("applied: restore point {seq} ({} steps)", plan.steps.len()),
+                        );
+                        Ok(ExitCode::SUCCESS)
+                    }
+                    Outcome::RolledBack { txn, error } => {
+                        print(
+                            cli.json,
+                            &json!({ "rolled_back": { "txn": txn, "error": error.to_string() } }),
+                            &format!("failed and rolled back, nothing changed: {error}"),
+                        );
+                        Ok(ExitCode::from(EXIT_ROLLED_BACK))
+                    }
+                    Outcome::NeedsRepair { txn, error } => {
+                        print(
+                            cli.json,
+                            &json!({ "needs_repair": { "txn": txn, "error": error.to_string() } }),
+                            &format!(
+                                "failed and could not be fully undone (needs repair): {error}"
+                            ),
+                        );
+                        Ok(ExitCode::from(EXIT_NEEDS_REPAIR))
+                    }
+                }
+            }
+            Command::Status => {
+                let gens = history::generations(&conn).map_err(err)?;
+                let active = active_seq(&conn)?;
+                let repair = recovery::needs_repair(&conn).map_err(err)?;
+                let repair_json = repair.as_ref().map(|r| {
+                    json!({ "txn": r.txn, "retries": r.retries,
+                            "pending": r.pending.iter().map(|(k, why)| json!({ "key": k, "reason": why })).collect::<Vec<_>>() })
+                });
+                let mut text = match active {
+                    Some(a) => format!("active restore point: {a}"),
+                    None => "nothing managed yet".to_owned(),
+                };
+                text.push_str(&format!("\nrestore points: {}", gens.len()));
+                if let Some(r) = &repair {
+                    text.push_str(&format!(
+                        "\nNEEDS REPAIR (transaction {}, {} failed attempts):",
+                        r.txn, r.retries
+                    ));
+                    for (k, why) in &r.pending {
+                        text.push_str(&format!("\n  {k}: {why}"));
+                    }
+                    text.push_str("\nRun `resolve --retry`, or `resolve --keep-as-is` to accept what is on disk.");
+                }
+                print(
+                    cli.json,
+                    &json!({ "active": active, "generations": gens.len(), "needs_repair": repair_json, "start": start }),
+                    &text,
+                );
+                Ok(if repair.is_some() {
+                    ExitCode::from(EXIT_NEEDS_REPAIR)
+                } else {
+                    ExitCode::SUCCESS
+                })
+            }
+            Command::History => {
+                let gens = history::generations(&conn).map_err(err)?;
+                let active = active_seq(&conn)?;
+                let mut text = String::new();
+                for g in &gens {
+                    let mark = if Some(g.seq) == active { "*" } else { " " };
+                    let pin = if g.pinned { " (pinned)" } else { "" };
+                    text.push_str(&format!(
+                        "{mark} {:>4}  {:<8} {}{pin}\n",
+                        g.seq, g.kind, g.label_key
+                    ));
+                }
+                if gens.is_empty() {
+                    text.push_str("(no restore points)\n");
+                }
+                print(
+                    cli.json,
+                    &Value::Array(gens.iter().map(|g| gen_json(g, active)).collect()),
+                    text.trim_end(),
+                );
+                Ok(ExitCode::SUCCESS)
+            }
+            Command::Doctor => {
+                let schema = db::schema_version(&conn).map_err(err)?;
+                let needed = history::referenced_blobs(&conn).map_err(err)?;
+                let mut problems = Vec::new();
+                for h in &needed {
+                    if let Err(e) = store.get(h) {
+                        problems.push(format!("{h}: {e}"));
+                    }
+                }
+                let scan = store.scan().map_err(err)?;
+                let ok = problems.is_empty();
+                let mut text = format!(
+                    "schema {}; {} stored files, {} needed, {} stray",
+                    schema.unwrap_or(0),
+                    scan.blobs.len(),
+                    needed.len(),
+                    scan.stray.len()
+                );
+                for p in &problems {
+                    text.push_str(&format!("\nPROBLEM {p}"));
+                }
+                if ok {
+                    text.push_str("\nok");
+                }
+                print(
+                    cli.json,
+                    &json!({ "schema": schema, "blobs": scan.blobs.len(), "needed": needed.len(),
+                             "stray": scan.stray.len(), "problems": problems }),
+                    &text,
+                );
+                Ok(if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                })
+            }
+            Command::Resolve { retry, keep_as_is } => {
+                if !retry && !keep_as_is {
+                    return Err("resolve needs --retry or --keep-as-is".into());
+                }
+                if *retry {
+                    // Recovery already ran at start-up; its result is the answer.
+                    return match recovered {
+                        Recovery::NeedsRepair(info) => {
+                            print(
+                                cli.json,
+                                &json!({ "needs_repair": info.txn, "retries": info.retries }),
+                                &format!("still needs repair after {} attempts", info.retries),
+                            );
+                            Ok(ExitCode::from(EXIT_NEEDS_REPAIR))
+                        }
+                        _ => {
+                            print(
+                                cli.json,
+                                &json!({ "ok": true, "start": start }),
+                                "nothing needs repair",
+                            );
+                            Ok(ExitCode::SUCCESS)
+                        }
+                    };
+                }
+                match recovery::keep_as_is(&mut conn, sys, &store).map_err(err)? {
+                    Some(seq) => {
+                        print(
+                            cli.json,
+                            &json!({ "kept_as_is": seq }),
+                            &format!("kept things as they are: restore point {seq}"),
+                        );
+                    }
+                    None => print(
+                        cli.json,
+                        &json!({ "kept_as_is": null }),
+                        "nothing needs repair",
+                    ),
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        }
+    }
+
+    fn active_seq(conn: &Connection) -> Res<Option<i64>> {
+        history::active(conn).map_err(err)
+    }
+
+    fn show_plan(json: bool, plan: &Plan, id: &str, start: &Value) {
+        let (steps, text) = describe(plan);
+        print(
+            json,
+            &json!({ "plan": id, "hash": plan.hash.to_hex(), "steps": steps, "start": start }),
+            &format!(
+                "plan {id} ({} steps):\n{text}apply with:\n  winrice ... apply {id} --hash {}",
+                plan.steps.len(),
+                plan.hash.to_hex()
+            ),
+        );
+    }
+
+    /// Changes are refused while a transaction needs repair (spec 003 §7).
+    fn blocked_exit(conn: &Connection, json: bool) -> Res<ExitCode> {
+        let info = recovery::needs_repair(conn).map_err(err)?;
+        let txn = info.as_ref().map(|i| i.txn);
+        print(
+            json,
+            &json!({ "needs_repair": txn }),
+            "refused: a transaction needs repair; see `status`, then `resolve`",
+        );
+        Ok(ExitCode::from(EXIT_NEEDS_REPAIR))
     }
 }
