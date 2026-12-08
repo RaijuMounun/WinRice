@@ -260,3 +260,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   - in the "not rolled back" branch it accepts any tree, as long as `config.yaml` has the new content, and never compares the full target or the registry.
 - **(g)** Plausible flake: the CLI tests list the shared `regkey:HKCU\Software\WinRice-Test` as a managed key (`cli.rs:33`). On a machine where it doesn't exist yet, its first-seen state is `Absent`, so a pristine rollback plans to delete it. That fails while a parallel test still has a subkey there.
 - **(h)** The real-system crash test (`--crash-after`) only crashes `apply`. There is no real-system crash during recovery or during a restore. The `Crashing` wrapper also only crashes *after* a call; that limit is worth a comment in `crash.rs`.
+- **Resolution (2026-12-08):**
+  - (a)–(e) are covered by the tests added with findings 1, 2, 5, 6, 3 and 4.
+  - (f) The CLI crash test now checks that the test key itself is gone after a rollback or a crash before the journal, and compares a crash after the commit with the full tree of a finished apply and the registry value.
+  - (g) Every CLI test creates `HKCU\Software\WinRice-Test` first, so its first-seen state is "present" and no test plans to delete it. Finding 6 also keeps it when it holds other tests' keys.
+  - (h) For every tenth crash point the CLI crash test also kills recovery at every call in turn until a start gets through, then checks the same end state. `crash.rs` says that it only aborts after a call returns.

@@ -18,6 +18,11 @@ impl Env {
         let reg = format!("Cli-{name}-{}", std::process::id());
         let env = Self { dir, reg };
         env.reg_delete();
+        // The shared parent exists before WinRice first sees it, so no test
+        // plans to delete it while another test uses it (review finding 17g).
+        let _ = Command::new("reg")
+            .args(["add", r"HKCU\Software\WinRice-Test", "/f"])
+            .output();
         // The CLI creates the three roots at start; they exist on a real system.
         for root in ["Profile", "LocalAppData", r"RoamingAppData\yasb"] {
             std::fs::create_dir_all(env.root().join(root)).expect("dirs");
@@ -63,6 +68,18 @@ impl Env {
         let out = cmd.output().expect("runs");
         let json = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         (out, json)
+    }
+
+    fn reg_key_exists(&self) -> bool {
+        Command::new("reg")
+            .args([
+                "query",
+                &format!(r"HKCU\Software\WinRice-Test\{}", self.reg),
+            ])
+            .output()
+            .expect("reg")
+            .status
+            .success()
     }
 
     fn reg_value(&self) -> Option<String> {
@@ -238,6 +255,13 @@ fn refuses_the_real_profile_and_other_registry_keys() {
 #[cfg(feature = "crash-test")]
 #[test]
 fn a_killed_apply_is_recovered_at_the_next_start() {
+    // What a finished apply leaves, to compare a crash after the commit with.
+    let applied = {
+        let env = Env::new("crash-ref");
+        let (out, _) = env.plan_and_apply(&["plan", &desired_arg(&env)]);
+        assert!(out.status.success());
+        tree(&env.root())
+    };
     let mut rollbacks = 0;
     for n in 1.. {
         let env = Env::new(&format!("crash{n}"));
@@ -257,19 +281,38 @@ fn a_killed_apply_is_recovered_at_the_next_start() {
         if out.status.success() {
             break; // the apply finished in fewer calls than n
         }
-        let (out, status) = env.run(&["status"]);
-        assert!(out.status.success(), "{status}");
-        let rolled_back = status["start"]["recovered"]["txn"].is_i64();
-        if rolled_back {
-            rollbacks += 1;
-            assert_eq!(tree(&env.root()), pristine, "crash after {n}");
-            assert_eq!(env.reg_value(), None, "crash after {n}");
+        let (out, status) = if n % 10 == 0 {
+            // Recovery itself is killed at every call in turn, until a start
+            // gets through (review finding 17h).
+            let mut m = 1;
+            loop {
+                let run = env.run(&["--crash-after", &m.to_string(), "status"]);
+                if run.0.status.success() {
+                    break run;
+                }
+                m += 1;
+            }
         } else {
-            // Killed before the journal was written, or after the commit.
-            let t = tree(&env.root());
+            env.run(&["status"])
+        };
+        assert!(out.status.success(), "{status}");
+        let t = tree(&env.root());
+        if status["start"]["recovered"]["txn"].is_i64() {
+            rollbacks += 1;
+            assert_eq!(t, pristine, "crash after {n}");
             assert!(
-                t == pristine || std::fs::read(env.config()).expect("read") == b"from the pack",
-                "crash after {n}: {t:?} {status}"
+                !env.reg_key_exists(),
+                "crash after {n}: the key is gone too"
+            );
+        } else if t == pristine {
+            // Killed before the journal was written: nothing happened.
+            assert!(!env.reg_key_exists(), "crash after {n}");
+        } else {
+            // Killed after the commit: exactly the target (review finding 17f).
+            assert_eq!(t, applied, "crash after {n}: {status}");
+            assert!(
+                env.reg_value().is_some_and(|v| v.contains("0x2")),
+                "crash after {n}"
             );
         }
     }

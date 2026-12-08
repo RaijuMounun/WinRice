@@ -1,6 +1,10 @@
 //! `--crash-after <n>` (test builds only, feature `crash-test`): the process
 //! aborts right after its n-th file or registry call, so crash recovery can
 //! be exercised on the real system from the command line (spec 003 §11).
+//!
+//! It aborts only *after* a call returns, so it can't stop a call halfway
+//! (such as a `ReplaceFileW` between its two renames); the fake system's
+//! `ReplaceIncomplete` fault covers that case (review finding 17h).
 
 use std::cell::Cell;
 use std::path::Path;
