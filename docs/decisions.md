@@ -29,7 +29,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## 2026-12-08: Developer CLI (`winrice`)
 - **Built:** the M1 developer CLI in `crates/winrice-cli` as spec 003 section 11 describes, with these details settled while building it:
-  - `--root <dir>` holds the three test roots `Profile`, `RoamingAppData` and `LocalAppData`; the CLI creates them. It refuses a root or state folder inside the real `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, and the real state folder.
+  - `--root <dir>` holds the three test roots `Profile`, `RoamingAppData` and `LocalAppData`; the CLI creates them. It refuses a root, root folder or state folder that is or contains the real `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, that reaches the real state folder, or where the root folders and the state folder overlap. Paths are compared as Windows resolves them (junctions, 8.3 names, `\\?\` prefixes, letter case), before anything is created (corrected after review finding 4).
   - The desired-state file is JSON: `{"resources": [{"key", "absent", "from", "type", "value"}]}`; `from` is a file path relative to the JSON file. Registry keys must be under `HKCU\Software\WinRice-Test` in M1.
   - `plan` and `rollback` save the plan under `<state>\plans\<id>.json`; `apply <id> --hash <hash>` rebuilds the plan from the current system and refuses if its hash differs from the one given (the plan the user saw is the plan that runs). After a commit it prunes with the retention setting.
   - `rollback pristine` restores "as before WinRice".

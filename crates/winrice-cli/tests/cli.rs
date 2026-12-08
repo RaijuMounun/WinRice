@@ -278,3 +278,76 @@ fn a_killed_apply_is_recovered_at_the_next_start() {
         "the crash points must hit the middle of the apply"
     );
 }
+
+/// Review finding 4 (2026-12-08): the guard compares paths as Windows
+/// resolves them. The child process gets fake profile folders, so a guard
+/// that lets something through still touches nothing real.
+#[test]
+fn the_guard_sees_through_case_prefixes_and_junctions() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = |name: &str| {
+        let p = dir.path().join(name);
+        std::fs::create_dir_all(&p).expect("dir");
+        p
+    };
+    let (profile, roaming, local) = (fake("profile"), fake(r"profile\roaming"), fake("local"));
+    let real_state = local.join("io.github.raijumounun.winrice");
+    let run = |root: &Path, state: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_winrice"))
+            .env("USERPROFILE", &profile)
+            .env("APPDATA", &roaming)
+            .env("LOCALAPPDATA", &local)
+            .arg("--state-dir")
+            .arg(state)
+            .arg("--root")
+            .arg(root)
+            .arg("status")
+            .output()
+            .expect("runs")
+    };
+    let root = dir.path().join("root");
+    let state = dir.path().join("state");
+
+    let upper = PathBuf::from(real_state.to_string_lossy().replace(
+        "io.github.raijumounun.winrice",
+        "IO.GITHUB.RAIJUMOUNUN.WINRICE",
+    ));
+    let verbatim = PathBuf::from(format!(r"\?\{}", real_state.display()));
+    for bad_state in [&real_state, &upper, &verbatim, &real_state.join("sub")] {
+        let out = run(&root, bad_state);
+        assert!(
+            !out.status.success(),
+            "{} must be refused",
+            bad_state.display()
+        );
+    }
+    assert!(!real_state.exists(), "nothing was created before the check");
+
+    // A root folder that is a junction to the real profile.
+    let linked = dir.path().join("linked");
+    std::fs::create_dir(&linked).expect("dir");
+    let mk = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(linked.join("Profile"))
+        .arg(&profile)
+        .output()
+        .expect("mklink");
+    assert!(mk.status.success(), "mklink /J failed");
+    assert!(
+        !run(&linked, &state).status.success(),
+        "junction to the profile"
+    );
+    std::fs::remove_dir(linked.join("Profile")).expect("remove junction");
+
+    // Root folders and the state folder overlap.
+    assert!(!run(&root, &root.join("Profile")).status.success());
+    assert!(!run(&state.join("x"), &state).status.success());
+
+    // Separate test folders are fine.
+    let out = run(&root, &state);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

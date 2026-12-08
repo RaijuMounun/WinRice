@@ -106,6 +106,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   - Fix the decision text ("contains", not "inside").
   - Add guard tests for case, `\\?\` and junction variants.
 
+- **Resolution (fixed 2026-12-08):** `check_test_paths` now resolves every folder (`--root`, its three root folders, `--state-dir`, and the real folders) with `std::fs::canonicalize`, which uses `GetFinalPathNameByHandleW`, so junctions, 8.3 names and `\\?\` prefixes are resolved. A folder that doesn't exist yet is resolved through its deepest existing ancestor, so nothing is created before the check. Paths are compared with `sys::fold_case` by whole components. It also refuses root folders that overlap the state folder. The decision text now says "is or contains". Test: `the_guard_sees_through_case_prefixes_and_junctions` (fake profile variables for the child process: other case, `\\?\`, a subfolder of the real state, a `Profile` junction to the profile, overlaps); it failed on the case variant with the old guard. 8.3 names are covered by the same canonicalization but not tested (short names may be disabled on the volume).
+
 ## 5. An apply records only the listed keys; earlier managed files are left behind, and restoring the active point changes the system
 
 - **Severity:** important

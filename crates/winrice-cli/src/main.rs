@@ -105,8 +105,8 @@ mod app {
     use winrice_core::engine::resource::{ResourceKey, ResourceState, Roots};
     use winrice_core::engine::store::BlobStore;
     use winrice_core::engine::txn::{self, GenKind, GenLabel, Outcome, Request};
-    use winrice_core::sys::SystemClock;
     use winrice_core::sys::win32::{WinFs, WinRegistry};
+    use winrice_core::sys::{SystemClock, fold_case};
 
     /// Exit codes besides 0 (success) and 1 (error).
     const EXIT_ROLLED_BACK: u8 = 3;
@@ -118,28 +118,98 @@ mod app {
         e.to_string()
     }
 
-    /// Refuses a root or state folder that is, or contains, a real profile
-    /// folder: the M1 CLI never touches the real profile (spec 003 §11).
+    /// The folder's final path as Windows resolves it (junctions, symbolic
+    /// links, 8.3 short names, `\\?\` prefixes), case-folded for comparing.
+    /// The folder may not exist yet: its deepest existing ancestor is
+    /// resolved and the rest appended, so nothing is created before the
+    /// check (review finding 4).
+    fn final_path(p: &Path) -> Res<String> {
+        let abs = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let mut base = abs.as_path();
+        let mut rest = Vec::new();
+        let mut full = loop {
+            match std::fs::canonicalize(base) {
+                Ok(c) => break c,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let (Some(name), Some(parent)) = (base.file_name(), base.parent()) else {
+                        return Err(format!("{}: {e}", p.display()));
+                    };
+                    rest.push(name.to_owned());
+                    base = parent;
+                }
+                Err(e) => return Err(format!("{}: {e}", base.display())),
+            }
+        };
+        for name in rest.iter().rev() {
+            full.push(name);
+        }
+        let s = full.to_string_lossy();
+        let s = if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()
+        };
+        Ok(fold_case(s.trim_end_matches('\\')))
+    }
+
+    /// Whether `path` is `folder` or inside it; both from [`final_path`].
+    fn inside(path: &str, folder: &str) -> bool {
+        path == folder
+            || path
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('\\'))
+    }
+
+    /// Refuses test folders that would reach the real profile or WinRice's
+    /// real state (spec 003 §11), before anything is created:
+    /// - `--root`, its three root folders or `--state-dir` must not be or
+    ///   contain the real `USERPROFILE`, `APPDATA` or `LOCALAPPDATA` (they
+    ///   may be inside them: temp folders live in `LOCALAPPDATA`);
+    /// - none of them may be, contain or be inside the real state folder;
+    /// - the root folders and the state folder must not overlap.
+    ///
+    /// Paths are compared as Windows resolves them, so a junction, another
+    /// letter case or a `\\?\` prefix can't get around this.
     fn check_test_paths(root: &Path, state_dir: &Path) -> Res<()> {
-        let abs = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
-        let (root, state_dir) = (abs(root)?, abs(state_dir)?);
+        let state = final_path(state_dir)?;
+        let roots = ["", "Profile", "RoamingAppData", "LocalAppData"]
+            .iter()
+            .map(|sub| {
+                Ok((
+                    format!("--root {}", root.join(sub).display()),
+                    final_path(&root.join(sub))?,
+                ))
+            })
+            .collect::<Res<Vec<_>>>()?;
+        let mut all = roots.clone();
+        all.push((
+            format!("--state-dir {}", state_dir.display()),
+            state.clone(),
+        ));
         for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
-            let Some(real) = std::env::var_os(var).map(PathBuf::from) else {
+            let Some(real) = std::env::var_os(var) else {
                 continue;
             };
-            for (what, p) in [("--root", &root), ("--state-dir", &state_dir)] {
-                if real.starts_with(p) {
+            let real = final_path(Path::new(&real))?;
+            for (what, p) in &all {
+                if inside(&real, p) {
                     return Err(format!(
-                        "{what} {} contains the real {var} folder; use a test folder",
-                        p.display()
+                        "{what} is or contains the real {var} folder; use a test folder"
                     ));
                 }
             }
         }
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let real_state = PathBuf::from(local).join("io.github.raijumounun.winrice");
-            if state_dir.starts_with(&real_state) {
-                return Err("--state-dir is the real WinRice state folder".into());
+            let real_state = final_path(&Path::new(&local).join("io.github.raijumounun.winrice"))?;
+            for (what, p) in &all {
+                if inside(p, &real_state) || inside(&real_state, p) {
+                    return Err(format!("{what} reaches the real WinRice state folder"));
+                }
+            }
+        }
+        for (what, p) in roots.iter().skip(1) {
+            if inside(p, &state) || inside(&state, p) {
+                return Err(format!("{what} and --state-dir overlap"));
             }
         }
         Ok(())
