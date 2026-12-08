@@ -322,6 +322,19 @@ pub fn restore_target(conn: &Connection, seq: Option<i64>) -> EngineResult<Snaps
     Ok(target)
 }
 
+/// What applying a desired state leads to: the desired entries, plus the
+/// first-seen state of every other resource WinRice manages or has managed.
+/// So an apply removes what the new desired state no longer lists, as a
+/// restore does, and the new generation is a complete snapshot that matches
+/// the disk (spec 003 §2; decision 2026-12-08, review finding 5).
+pub fn apply_target(conn: &Connection, desired: &Snapshot) -> EngineResult<Snapshot> {
+    let mut target = restore_target(conn, None)?;
+    for (key, state) in desired {
+        target.insert(key.clone(), state.clone());
+    }
+    Ok(target)
+}
+
 /// The plan from what is on the system now to [`restore_target`]. Apply it
 /// with `GenKind::Restore` and `target_seq = seq`. The caller checks drift
 /// first (spec 003 §8), so manual changes are recorded before they are undone.

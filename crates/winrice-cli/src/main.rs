@@ -396,7 +396,8 @@ mod app {
                 if blocked {
                     return blocked_exit(&conn, cli.json);
                 }
-                let target = desired::load(desired, &store)?;
+                let wanted = desired::load(desired, &store)?;
+                let target = history::apply_target(&conn, &wanted).map_err(err)?;
                 let current = capture(sys, &store, target.keys()).map_err(err)?;
                 let plan = build(&current, &target).map_err(|e| e.to_string())?;
                 let id = save_plan(

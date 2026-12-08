@@ -123,6 +123,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   A generation is therefore not a snapshot of what is on disk. Restoring "the point I am on" is not a no-op, and a switch between two desired states leaves residue (the zero-residue promise).
 - **Suggested fix:** make the apply target complete. Recommended: the engine (or the CLI) builds it as the `first_seen` state of every previously managed key, overlaid with the desired entries, which is what `restore_target(None)` does. An apply then removes what it no longer lists, and the generation matches the disk. If "leave unlisted things alone" is the wanted meaning instead, then overlay the active entries, so the generation still lists them. Either way, record the choice in `decisions.md` and add a two-applies test.
 
+- **Resolution (fixed 2026-12-08):** the recommended option. `history::apply_target` overlays the desired entries on the first-seen state of every managed key, and the CLI's `plan` uses it, so an apply removes what it no longer lists and the generation matches the disk. Recorded in `decisions.md`. Test: `an_apply_removes_what_the_new_desired_state_drops` (two applies, the second drops a file; restoring the active point is then an empty plan).
+
 ## 6. "As before WinRice" becomes unreachable once a folder or key WinRice created holds anything else
 
 - **Severity:** important

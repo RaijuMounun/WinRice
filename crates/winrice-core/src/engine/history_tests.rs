@@ -475,3 +475,37 @@ fn restoring_a_point_undoes_what_came_later() {
         Err(EngineError::NoGeneration(999))
     ));
 }
+
+/// Review finding 5 (2026-12-08): applying a desired state that no longer
+/// lists something an earlier apply installed removes it, and the new
+/// generation matches the disk, so restoring the active point changes
+/// nothing.
+#[test]
+fn an_apply_removes_what_the_new_desired_state_drops() {
+    let w = World::new();
+    let store = w.store();
+    let mut conn = db::open_in_memory().expect("db");
+    let extra = k(r"file:{RoamingAppData}\yasb\extra.css");
+    let mut first = config_target(&store, b"v1", Some(b"t1"), 1);
+    first.insert(extra.clone(), file(&store, b"extra"));
+    apply_target(&mut conn, &w, &store, &first, GenKind::Apply);
+    assert!(w.fake.file(r"C:\u\roaming\yasb\extra.css").is_some());
+
+    // The second desired state doesn't mention extra.css at all.
+    let wanted = config_target(&store, b"v2", Some(b"t2"), 2);
+    let target = super::apply_target(&conn, &wanted).expect("target");
+    assert_eq!(target.get(&extra), Some(&ResourceState::Absent));
+    let g2 = apply_target(&mut conn, &w, &store, &target, GenKind::Apply);
+    assert!(w.fake.file(r"C:\u\roaming\yasb\extra.css").is_none());
+    assert!(
+        generation_entries(&conn, g2)
+            .expect("entries")
+            .contains_key(&extra)
+    );
+
+    let (plan, _) = plan_restore(&conn, w.sys(), &store, Some(g2)).expect("plan");
+    assert!(
+        plan.is_empty(),
+        "restoring the active point changes nothing"
+    );
+}

@@ -22,6 +22,10 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **Windows Sandbox won't start (raised 2026-12-07; priority: high, but not now).** It fails with 0x80070490 ("element not found"); no reboot was pending. The user set it aside for later. Try a restart first; if that doesn't help, re-enable the Windows Sandbox feature. It blocks three things: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty Sandbox diff). So it must be solved before M1 can close, not before M1 work continues.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-08: An apply describes everything WinRice manages
+- **Follows from the restore decision of the same day (user-approved):** a desired state is complete. Applying it sets every resource WinRice manages or has managed that the desired state doesn't list back to its first-seen state, the same rule a restore uses (`history::apply_target`). Switching from one rice to another therefore removes the first one's files, and each generation is a full snapshot that matches the disk, as spec 003 section 2 requires. Before this, an apply left the old files on disk, unwatched, and restoring the current point would have deleted them (review finding 5).
+- **Test:** `an_apply_removes_what_the_new_desired_state_drops`.
+
 ## 2026-12-08: Code review of the M1 engine and CLI
 - **How:** one subagent reviewed `git diff 4fdf575..HEAD -- crates` (transactions, recovery, history, restore, CLI) against spec 003 and the recorded decisions, from six angles (logic, crash ordering, spec conformance, cross-module contracts, CLI guards, test gaps). Findings 1–5 were reproduced (fake system, or the built CLI on scratch folders). Report: `docs/reviews/2026-12-08-m1-code-review.md`.
 - **Result:** 1 critical, 5 important, 11 minor (the last groups eight test gaps). Critical: a crash in the middle of `ReplaceFileW` followed by recovery leaves the user's file deleted and records it as the user's change.
