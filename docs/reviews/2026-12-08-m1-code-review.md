@@ -81,6 +81,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   In M1 this needs a hand-written desired file. Spec 005's pack adapter will produce `{State}` keys (packs live under `<state>`), so the engine itself should refuse this, not only the CLI.
 - **Suggested fix:** narrow the `{State}` root to the pack area (for example `<state>\packs`) in `Roots`/`ResourceKey`. Refuse any key that resolves to `winrice.db*`, `store`, `lock`, `plans` or `logs`. In the CLI, refuse a `--root` that contains `--state-dir` or lies inside it.
 
+- **Resolution (fixed 2026-12-08):** `Roots::resolve` refuses any path inside the state folder except `<state>\packs`, compared by path and case-insensitively, so `{State}\winrice.db` and a `{LocalAppData}` key that leads into the state folder are both refused before planning, in the engine rather than only in the CLI. Spec 003 section 9 now says so. Tests: `resolve_refuses_winrice_own_state` (tokens, overlapping roots, case) and the CLI guard test (`plan` refuses `{State}\winrice.db` and `{State}\store`; it accepted them before the fix). The `--root` overlap check in the CLI is part of finding 4.
+
 ## 4. The CLI's state-folder guard is textual and case-sensitive
 
 - **Severity:** important

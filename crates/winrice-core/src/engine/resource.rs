@@ -10,7 +10,7 @@ use super::hash::Hash;
 use crate::sys::{Fs, HkcuKey, Node, RegKind, RegValue, SysError, SysResult};
 use std::cmp::Ordering;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A known folder that every managed path starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -82,6 +82,11 @@ impl Roots {
     /// known folders on purpose. A link made between this check and the write
     /// is not caught; making one needs the same rights as editing the files.
     pub fn resolve(&self, fs: &dyn Fs, path: &VPath) -> SysResult<PathBuf> {
+        if self.is_own_state(&self.join(path)) {
+            return Err(SysError::InvalidPath(
+                "WinRice's own state: under the state folder only packs may be managed".into(),
+            ));
+        }
         let mut p = self.get(path.token).clone();
         let folders = path.parts.len().saturating_sub(1);
         let mut checking = true;
@@ -100,6 +105,24 @@ impl Roots {
             }
         }
         Ok(p)
+    }
+}
+
+impl Roots {
+    /// Whether `path` is WinRice's own state (database, store, lock, plans,
+    /// logs): anything in the state folder except its `packs` folder (spec
+    /// 003 §9). Checked by path, whatever the token, so a root that overlaps
+    /// the state folder can't reach it either. Compared case-insensitively.
+    pub fn is_own_state(&self, path: &Path) -> bool {
+        let fold = |p: &Path| {
+            crate::sys::fold_case(&p.to_string_lossy().replace('/', "\\"))
+                .trim_end_matches('\\')
+                .to_owned()
+        };
+        let state = fold(&self.state);
+        let path = fold(path);
+        let inside = |root: &str| path == root || path.starts_with(&format!("{root}\\"));
+        inside(&state) && !inside(&format!("{state}\\PACKS"))
     }
 }
 
@@ -565,6 +588,52 @@ mod tests {
             roots.resolve(&sys, k.path().expect("path")),
             Err(SysError::LinkRefused)
         );
+    }
+
+    /// Review finding 3 (2026-12-08): no key reaches WinRice's database,
+    /// store, lock, plans or logs, whichever token it uses; packs are fine.
+    #[test]
+    fn resolve_refuses_winrice_own_state() {
+        let roots = Roots {
+            profile: PathBuf::from(r"C:\P"),
+            roaming_app_data: PathBuf::from(r"C:\R"),
+            local_app_data: PathBuf::from(r"C:\L"),
+            state: PathBuf::from(r"C:\L\WinRice"),
+        };
+        let sys = crate::sys::fake::FakeSystem::new();
+        sys.add_dir_all(r"C:\L\WinRice\packs\a");
+        sys.add_dir_all(r"C:\L\WinRice\store\55");
+        for refused in [
+            r"file:{State}\winrice.db",
+            r"file:{State}\winrice.db-wal",
+            r"file:{State}\store\55\5500",
+            r"dir:{State}\store",
+            r"file:{State}\lock",
+            r"dir:{State}\plans",
+            r"file:{LocalAppData}\winrice\STORE\55\5500",
+            r"dir:{LocalAppData}\WinRice",
+        ] {
+            let k = ResourceKey::parse(refused).expect(refused);
+            assert!(
+                matches!(
+                    roots.resolve(&sys, k.path().expect("path")),
+                    Err(SysError::InvalidPath(_))
+                ),
+                "{refused} must be refused"
+            );
+        }
+        for allowed in [
+            r"dir:{State}\packs",
+            r"file:{State}\packs\a\theme.css",
+            r"file:{LocalAppData}\WinRice\Packs\a\x",
+            r"file:{LocalAppData}\WinRice2\x",
+        ] {
+            let k = ResourceKey::parse(allowed).expect(allowed);
+            assert!(
+                roots.resolve(&sys, k.path().expect("path")).is_ok(),
+                "{allowed} is allowed"
+            );
+        }
     }
 
     #[test]

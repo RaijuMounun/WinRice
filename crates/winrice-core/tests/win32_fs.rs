@@ -312,7 +312,7 @@ fn resolve_refuses_a_junction_on_the_way() {
         profile: dir.path().to_path_buf(),
         roaming_app_data: roaming,
         local_app_data: dir.path().to_path_buf(),
-        state: dir.path().to_path_buf(),
+        state: dir.path().join("state"),
     };
     let k = ResourceKey::parse(r"file:{RoamingAppData}\yasb\config.yaml").expect("key");
     assert_eq!(

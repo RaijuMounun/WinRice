@@ -218,6 +218,19 @@ fn refuses_the_real_profile_and_other_registry_keys() {
     .expect("desired");
     let (out, _) = env.run(&["plan", &desired_arg(&env)]);
     assert!(!out.status.success(), "only the test key is allowed");
+
+    // WinRice's own database and store can't be managed (review finding 3).
+    for key in [r"file:{State}\\winrice.db", r"dir:{State}\\store"] {
+        std::fs::write(
+            env.desired(),
+            format!(r#"{{ "resources": [ {{ "key": "{key}", "absent": true }} ] }}"#),
+        )
+        .expect("desired");
+        let (out, _) = env.run(&["plan", &desired_arg(&env)]);
+        assert!(!out.status.success(), "{key} must be refused");
+    }
+    let (out, doctor) = env.run(&["doctor"]);
+    assert!(out.status.success(), "{doctor}");
 }
 
 /// `--crash-after n` kills the process at every call of an apply in turn; the

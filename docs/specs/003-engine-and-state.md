@@ -117,7 +117,7 @@ Drift is any managed resource whose current state differs from the active genera
 
 ## 9. Safety limits in M1
 
-- **Allowed roots.** The engine only touches paths under the known folders a resource kind allows (for YASB later: its config folder; for packs: `<state>`), plus `HKCU`. Anything else is refused before planning. In tests and in the M1 CLI the roots are a temp directory and `HKCU\Software\WinRice-Test`, never the real profile.
+- **Allowed roots.** The engine only touches paths under the known folders a resource kind allows (for YASB later: its config folder; for packs: `<state>`), plus `HKCU`. Anything else is refused before planning. Under `<state>` only `<state>\packs` may be managed: a path into WinRice's own database, store, lock, plans or logs is refused, whatever token or root leads there (compared by path, case-insensitively; added 2026-12-08, review finding 3). In tests and in the M1 CLI the roots are a temp directory and `HKCU\Software\WinRice-Test`, never the real profile.
 - **No HKLM, no admin.** Machine-wide changes only come through the elevated tool transaction of spec 005.
 - **Sizes.** A single managed file is capped (16 MB in M1; spec 001 sets pack limits); the store refuses a blob over the cap.
 
