@@ -36,7 +36,8 @@ Project decisions, newest first. Read this first in every new conversation and a
 ## 2026-12-08: Code review of the M1 engine and CLI
 - **How:** one subagent reviewed `git diff 4fdf575..HEAD -- crates` (transactions, recovery, history, restore, CLI) against spec 003 and the recorded decisions, from six angles (logic, crash ordering, spec conformance, cross-module contracts, CLI guards, test gaps). Findings 1–5 were reproduced (fake system, or the built CLI on scratch folders). Report: `docs/reviews/2026-12-08-m1-code-review.md`.
 - **Result:** 1 critical, 5 important, 11 minor (the last groups eight test gaps). Critical: a crash in the middle of `ReplaceFileW` followed by recovery leaves the user's file deleted and records it as the user's change.
-- **Next:** fix them one at a time, verifying each while fixing, as with the 2026-12-07 review. The Sandbox is still broken (0x80070490 after a restart); the user will toggle the Windows Sandbox feature at the computer.
+- **Fixed the same day, one at a time:** 16 of 17, each with a test that failed before its fix (resolutions under each finding in the report). Finding 14 (registry links) is deferred to spec 005 as Open item 9. Two related changes came out of it: an apply describes everything WinRice manages, and folders or keys with foreign content are kept (both entries above). 138 tests (139 with the crash feature).
+- **Was next:** fix them one at a time, verifying each while fixing, as with the 2026-12-07 review. The Sandbox is still broken (0x80070490 after a restart); the user will toggle the Windows Sandbox feature at the computer.
 
 ## 2026-12-08: Developer CLI (`winrice`)
 - **Built:** the M1 developer CLI in `crates/winrice-cli` as spec 003 section 11 describes, with these details settled while building it:

@@ -144,7 +144,9 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 **Developer command line (2026-12-08).** A `winrice` command-line tool now drives the engine for testing: plan a desired state, apply it, list restore points, roll back (also to "as before WinRice"), check the store and resolve a blocked repair. It only works on test folders and a test registry key, never on the real profile. A test runs it as a separate program through a whole session; another kills it at every step of an apply and checks the next start puts everything back exactly.
 
-Test count: 118 tests, all passing. 86 run against the fake system and an in-memory database; 32 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Code review fixes (2026-12-08).** A review of the M1 engine and command line found 17 problems; 16 are fixed, each with a test that failed before the fix. The most important: a crash in the middle of replacing a file could leave the user's file deleted after recovery (now put back from the backup); a folder WinRice created but that YASB later filled made going back to "as before WinRice" impossible (now the folder stays, and the plan says so); a theme switch left the old theme's files behind (now removed); and WinRice's own database could be named as a file to manage (now refused). Changes are also written to disk before they are recorded, so a power cut can't make the history disagree with the disk. One item, registry links, waits for the tool adapter.
+
+Test count: 138 tests, all passing (139 with the crash test). 101 run against the fake system and an in-memory database; 37 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 

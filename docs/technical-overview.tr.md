@@ -158,7 +158,9 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **Geliştirici komut satırı (2026-12-08).** Artık motoru test için kullanan bir `winrice` komut satırı aracı var: istenen durumu planlamak, uygulamak, geri dönüş noktalarını listelemek, geri dönmek ("WinRice'tan önceki hal"e de), depoyu kontrol etmek ve takılmış bir onarımı çözmek. Sadece test klasörlerinde ve bir test kayıt defteri anahtarında çalışıyor, gerçek profile asla dokunmuyor. Bir test onu ayrı bir program olarak baştan sona bir oturumda çalıştırıyor; bir başkası uygulamayı her adımında öldürüp bir sonraki açılışın her şeyi tam olarak geri koyduğunu kontrol ediyor.
 
-Test sayısı: 118 test, hepsi geçiyor. 86'sı sahte sistem ve bellekteki veritabanıyla, 32'si gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Kod incelemesi düzeltmeleri (2026-12-08).** M1 motoru ve komut satırı üzerine yapılan inceleme 17 sorun buldu; 16'sı düzeltildi, her birinin düzeltmeden önce düşen bir testi var. En önemlileri: bir dosyanın değiştirilmesinin tam ortasında çökme, kurtarmadan sonra kullanıcının dosyasını silinmiş bırakabiliyordu (artık yedekten geri konuyor); WinRice'ın oluşturduğu ama sonra YASB'nin doldurduğu bir klasör "WinRice'tan önceki hal"e dönmeyi imkânsız kılıyordu (artık klasör kalıyor ve plan bunu söylüyor); tema değiştirmek eski temanın dosyalarını geride bırakıyordu (artık kaldırılıyor); WinRice'ın kendi veritabanı yönetilecek bir dosya olarak verilebiliyordu (artık reddediliyor). Değişiklikler ayrıca kaydedilmeden önce diske yazılıyor, böylece elektrik kesintisi geçmişle diski birbirinden ayıramıyor. Bir madde, kayıt defteri bağlantıları, araç adaptörünü bekliyor.
+
+Test sayısı: 138 test, hepsi geçiyor (çökme testiyle 139). 101'i sahte sistem ve bellekteki veritabanıyla, 37'si gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 
