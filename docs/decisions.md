@@ -25,6 +25,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 ## 2026-12-08: Folders and keys with foreign content are kept (user decision)
 - **The user decided (option A of two):** a folder or registry key WinRice would remove (for example `%APPDATA%\yasb`, which WinRice created) but which now holds things WinRice doesn't manage, such as YASB's logs, is kept and reported in the plan with what is in it. Everything else still goes back. Rejected: refusing the whole restore until the user clears the folder.
 - **Why:** before this, such a folder made every restore to "as before WinRice" fail and roll back, so the main "go back" promise broke for an ordinary YASB setup (review finding 6). Keeping it deletes nothing of the user's, and the plan shows what stays.
+- **Rollback too:** undoing a folder or key WinRice created that now holds kept user content is a kept change, not a failure (found while fixing review finding 16).
 - **Built:** `Registry::list_key` (subkeys and value names; fake and Win32, with a contract test), `observe::keep_occupied` and `history::plan_to`, used by `plan_restore` and the CLI's `plan`; the CLI prints the kept folders and keys (`kept` in `--json`). Spec 003 section 4 states the rule. Test: `a_folder_with_foreign_files_is_kept_and_reported`.
 
 ## 2026-12-08: An apply describes everything WinRice manages

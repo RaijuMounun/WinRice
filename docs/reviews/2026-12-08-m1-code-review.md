@@ -236,6 +236,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   `status` then shows the user items that need no repair.
 - **Suggested fix:** store kept conflicts with a distinct marker (or a status), filter them out in `repair_info`, and clear `reason` whenever a step is found at `before`.
 
+- **Resolution (fixed 2026-12-08):** `repair_info` leaves out steps whose reason starts with the kept-content marker (`txn::KEPT_REASON`). A step found at `before` always has its reason cleared; a done step becomes `undone`, and the step that was cut off stays `todo`, so on a retry the steps after it still count as never run (finding 2). Found while testing: a rollback that would remove a folder or key WinRice created, but which now holds a kept user file, failed with `NotEmpty` and needed repair forever; that undo is now a kept change too, the rollback side of the finding 6 decision. Test: `needs_repair_lists_only_what_needs_repair` (it listed the kept theme before the fix; the retry now finishes, keeps the folder with the user's file, and leaves no stale reason).
+
 ## 17. Test gaps
 
 - **Severity:** minor

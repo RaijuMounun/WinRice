@@ -14,6 +14,7 @@ use super::resource::{ResourceKey, ResourceState};
 use super::step::{self, Pass};
 use super::store::BlobStore;
 use super::{EngineError, EngineResult};
+use crate::sys::SysError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::UNIX_EPOCH;
 
@@ -338,14 +339,21 @@ pub fn roll_back(
     let mut kept: Vec<(ResourceKey, ResourceState, bool, ResourceState)> = Vec::new();
     for js in ran.iter().rev() {
         match undo(sys, store, &js.step, txn, js.idx) {
-            Ok(changed) => {
-                if changed || js.status == "done" {
-                    conn.execute(
-                        "UPDATE journal_steps SET status = 'undone', reason = NULL
-                         WHERE txn = ?1 AND idx = ?2",
-                        params![txn, js.idx as i64],
-                    )?;
-                }
+            Ok(_) => {
+                // At `before` now. A done step becomes undone; the step that
+                // was cut off stays todo, so the steps after it still count
+                // as never run on a retry. Either way an old reason no
+                // longer applies (review finding 16).
+                let status = if js.status == "done" {
+                    "undone"
+                } else {
+                    js.status.as_str()
+                };
+                conn.execute(
+                    "UPDATE journal_steps SET status = ?3, reason = NULL
+                     WHERE txn = ?1 AND idx = ?2",
+                    params![txn, js.idx as i64, status],
+                )?;
             }
             Err(error) if crashed(&error) => return Err(error),
             Err(error @ EngineError::Conflict { .. }) => {
@@ -370,11 +378,7 @@ pub fn roll_back(
                 };
                 conn.execute(
                     "UPDATE journal_steps SET reason = ?3 WHERE txn = ?1 AND idx = ?2",
-                    params![
-                        txn,
-                        js.idx as i64,
-                        format!("kept the current content: {error}")
-                    ],
+                    params![txn, js.idx as i64, format!("{KEPT_REASON}{error}")],
                 )?;
                 kept.push((js.step.key.clone(), state, tracked, js.step.before.clone()));
             }
@@ -405,6 +409,10 @@ pub fn roll_back(
     tx.commit()?;
     Ok(Rollback::Done { drift_seq })
 }
+
+/// How the reason of a step whose resource someone else changed starts:
+/// their content was kept, so the step needs no repair.
+pub(crate) const KEPT_REASON: &str = "kept the current content: ";
 
 /// Stops a rollback that failed with an error no step reported: the reason
 /// goes on the newest step still done (the rollback works newest first, so
@@ -467,8 +475,23 @@ fn undo(sys: Sys<'_>, store: &BlobStore<'_>, s: &Step, txn: i64, idx: usize) -> 
             found: now.to_db(),
         });
     }
-    step::run(sys, store, &s.inverse(), txn, idx, Pass::Undo)?;
-    Ok(true)
+    let inverse = s.inverse();
+    match step::run(sys, store, &inverse, txn, idx, Pass::Undo) {
+        Ok(()) => Ok(true),
+        // A folder or key WinRice created now holds someone else's things:
+        // kept like any other change of theirs, never emptied (decision
+        // 2026-12-08, review finding 6).
+        Err(EngineError::Sys(SysError::NotEmpty))
+            if matches!(inverse.kind, StepKind::RemoveDir | StepKind::DeleteRegKey) =>
+        {
+            Err(EngineError::Conflict {
+                key: s.key.to_string(),
+                expected: s.after.to_db(),
+                found: "it holds things WinRice doesn't manage".into(),
+            })
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The app ledger item for temp files of step `idx` of `txn` that couldn't

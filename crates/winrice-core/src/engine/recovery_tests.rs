@@ -380,3 +380,56 @@ fn a_bad_ledger_row_is_skipped() {
         Recovery::Clean
     );
 }
+
+/// Review finding 16 (2026-12-08): "needs repair" lists only what needs
+/// repair, not the conflicts whose content was kept.
+#[test]
+fn needs_repair_lists_only_what_needs_repair() {
+    let (_, at) = calls_of_apply(r"remove_file C:\U\ROAMING\YASB\GONE.CSS");
+    let (w, mut conn) = crashed_world(at, CrashPoint::BeforeEffect);
+    let store = w.store();
+    // The user changes the theme WinRice wrote: kept as theirs.
+    let theme = Path::new(r"C:\u\roaming\yasb\themes\a.css");
+    w.fake.remove_file(theme).expect("remove");
+    w.fake.put_file(theme, b"the user's theme");
+    // Another program holds config.yaml open: its undo can't run.
+    let held = w
+        .fake
+        .hold(Path::new(r"C:\u\roaming\yasb\config.yaml"))
+        .expect("hold");
+
+    let r = recover(&mut conn, w.sys(), &store).expect("recover");
+    let Recovery::NeedsRepair(info) = r else {
+        panic!("{r:?}");
+    };
+    let keys: Vec<&str> = info.pending.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        [r"file:{RoamingAppData}\yasb\config.yaml"],
+        "{info:?}"
+    );
+
+    // Once it is free, the retry finishes and leaves no stale reason.
+    drop(held);
+    let r = recover(&mut conn, w.sys(), &store).expect("retry");
+    assert!(
+        matches!(
+            r,
+            Recovery::RolledBack {
+                drift_seq: Some(_),
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    // The folder WinRice made stays, since the user's theme is in it.
+    assert_eq!(w.fake.read(theme), Ok(b"the user's theme".to_vec()));
+    let config_reason: Option<String> = conn
+        .query_row(
+            "SELECT reason FROM journal_steps WHERE resource_key = ?1",
+            [r"file:{RoamingAppData}\yasb\config.yaml"],
+            |r| r.get(0),
+        )
+        .expect("step");
+    assert_eq!(config_reason, None);
+}

@@ -87,12 +87,17 @@ fn repair_info(conn: &Connection, txn: i64) -> EngineResult<RepairInfo> {
     let retries = conn.query_row("SELECT retries FROM journal WHERE txn = ?1", [txn], |r| {
         r.get(0)
     })?;
+    // Kept conflicts need no repair (review finding 16).
     let mut q = conn.prepare(
         "SELECT resource_key, reason FROM journal_steps
-         WHERE txn = ?1 AND reason IS NOT NULL ORDER BY idx",
+         WHERE txn = ?1 AND reason IS NOT NULL AND substr(reason, 1, ?2) <> ?3
+         ORDER BY idx",
     )?;
     let pending = q
-        .query_map([txn], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(
+            params![txn, txn::KEPT_REASON.len() as i64, txn::KEPT_REASON],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
         .collect::<Result<Vec<(String, String)>, _>>()?;
     Ok(RepairInfo {
         txn,
