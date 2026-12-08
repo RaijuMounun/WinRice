@@ -8,7 +8,7 @@ Inputs: `docs/vision.md` (MVP), specs 001–002, ADRs 0001–0010, `docs/decisio
 - **Riskiest first.** The core value (zero residue, never silently half-applied) is proven before the UI exists. The engine is driven by `winrice-cli` (ADR 0009) until the UI arrives, so every milestone can be tested from a terminal, including over Remote Control.
 - **Each feature gets its own spec before code** (`docs/specs/`), approved by the user. A milestone lists the specs it needs.
 - **Every milestone ends green:** CI passes (ADR 0009), the milestone's demo works, `docs/decisions.md` is updated, and anything learned that changes an ADR is written down before the next milestone starts.
-- **Real system changes run in Windows Sandbox**, never on the developer's desktop.
+- **Real system changes run in Windows Sandbox**, never on the developer's desktop. Since 2026-12-08 this means a Hyper-V test VM with checkpoints, since the Sandbox is broken on the developer PC (`docs/decisions.md`, "Hyper-V test VM replaces Windows Sandbox"); "Sandbox" below means that VM.
 - No dates: the user is not in a hurry. Order matters, not speed.
 
 ## Milestones
