@@ -154,7 +154,9 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 **Elle yapılan değişiklikler, saklama ve temizlik (2026-12-07).** WinRice artık yönettiği bir dosyanın ya da kayıt defteri değerinin dışarıdan değiştirildiğini fark edebiliyor: oradakini kaydedip bir "elle yapılan değişiklikler" noktası oluşturuyor; art arda gelen elle değişiklikler tek bir noktada birleşiyor. Eski geri dönüş noktaları saklama kuralına göre temizleniyor (varsayılan 30): başlangıç noktası, sabitlenmiş noktalar, mevcut ve bir önceki nokta ve en yeni 30 nokta kalıyor; bunların yanında saklanan bir noktanın üstündeki elle değişiklik noktaları da kalıyor. Ardından hiçbir saklanan noktanın ihtiyaç duymadığı dosyalar depodan siliniyor. Rastgele bir test yüzlerce uygulama, düzenleme, sapma kontrolü ve temizlik yapıyor ve her adımdan sonra numaraların sadece arttığını, mevcut noktanın ve başlangıç noktasının hiç silinmediğini ve saklanan her noktanın depodan yeniden kurulabildiğini kontrol ediyor.
 
-Test sayısı: 115 test, hepsi geçiyor. 85'i sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
+**Bir noktaya geri dönmek (2026-12-08).** WinRice her dosyanın ve kayıt defteri değerinin, ona ilk dokunmadan önce nasıl olduğunu hatırlıyor. Bu yüzden eski bir noktaya dönmek o noktadan sonra kurulanları da kaldırıyor; "WinRice'tan önceki hal" ise her şeyi dokunulmamış haline getiriyor. Rastgele test, rastgele noktalara dönüp her sonucu tam olarak kontrol ediyor.
+
+Test sayısı: 116 test, hepsi geçiyor. 86'sı sahte sistem ve bellekteki veritabanıyla, 30'u gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
 ## Yapılacaklar
 

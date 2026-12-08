@@ -71,6 +71,7 @@ Rules:
 - `blobs(hash PRIMARY KEY, size, added_at)`.
 - `app_ledger(item PRIMARY KEY, kind, data)`: WinRice's own residue (ADR 0003 §5), outside generations.
 - `settings(key, value)`: retention (default 30) and other preferences.
+- `first_seen(resource_key, state)`: the state each resource had before WinRice first managed it (added 2026-12-08). Restoring generation N sets every managed resource N doesn't list to this state, so a file installed after N is removed; restoring with no generation means "as before WinRice".
 
 ### 5.2 Write order
 A blob is written to a temp file, flushed and renamed into `store\` **before** any row that refers to it is committed (ADR 0010 §1). A crash can leave an unreferenced blob, which pruning removes; it can never leave a row without its blob.

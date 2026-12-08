@@ -271,10 +271,10 @@ fn prune_removes_unreachable_points_and_blobs_only() {
         store.contains(&Hash::of(b"t1")).expect("query"),
         "g2 needs it"
     );
-    // The original config (captured before g1) belongs to no kept point.
-    assert!(!store.contains(&Hash::of(b"old config")).expect("query"));
+    // The original config is its first-seen state: restoring the baseline needs it.
+    assert!(store.contains(&Hash::of(b"old config")).expect("query"));
     assert_every_kept_generation_is_rebuildable(&conn, &store);
-    assert_eq!(pruned.blobs, 2);
+    assert_eq!(pruned.blobs, 1);
 }
 
 fn assert_every_kept_generation_is_rebuildable(conn: &Connection, store: &BlobStore<'_>) {
@@ -319,7 +319,7 @@ fn random_histories_keep_the_invariants() {
         let mut last_seq = 0;
         let mut baseline = None;
         for _ in 0..60 {
-            match rng.next(5) {
+            match rng.next(6) {
                 0 | 1 => {
                     let theme = [None, Some(&b"t1"[..]), Some(&b"t2"[..])][rng.next(3) as usize];
                     let kind = if rng.next(4) == 0 {
@@ -359,8 +359,24 @@ fn random_histories_keep_the_invariants() {
                         assert!(!mergeable || gone, "seed {seed}: drift {new} not merged");
                     }
                 }
-                _ => {
+                4 => {
                     prune(&mut conn, &store, 1 + rng.next(3) as usize).expect("prune");
+                }
+                _ => {
+                    // Back to a random point still kept, or to "as before WinRice".
+                    // Manual changes are recorded first (spec 003 §8); that
+                    // may merge a drift point away, so pick after it.
+                    check_drift(&mut conn, w.sys(), &store).expect("drift first");
+                    let gens = generations(&conn).expect("list");
+                    if gens.is_empty() {
+                        continue;
+                    }
+                    let pick = rng.next(gens.len() as u64 + 1) as usize;
+                    let seq = gens.get(pick).map(|g| g.seq);
+                    restore(&mut conn, &w, &store, seq);
+                    let want = restore_target(&conn, seq).expect("target");
+                    let now = capture(w.sys(), &store, want.keys()).expect("read");
+                    assert_eq!(now, want, "seed {seed}: restored exactly");
                 }
             }
             let gens = generations(&conn).expect("list");
@@ -378,4 +394,84 @@ fn random_histories_keep_the_invariants() {
             assert_every_kept_generation_is_rebuildable(&conn, &store);
         }
     }
+}
+
+/// Applies a restore plan and returns the new generation.
+fn restore(conn: &mut Connection, w: &World, store: &BlobStore<'_>, seq: Option<i64>) -> i64 {
+    let (plan, target) = plan_restore(conn, w.sys(), store, seq).expect("plan");
+    let outcome = apply(
+        conn,
+        w.sys(),
+        store,
+        &Request {
+            plan: &plan,
+            shown_hash: &plan.hash,
+            target: &target,
+            label: GenLabel {
+                kind: GenKind::Restore,
+                label_key: "history.restored".into(),
+                label_args: "{}".into(),
+            },
+            target_seq: seq,
+        },
+    )
+    .expect("apply");
+    let Outcome::Committed { seq, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    seq
+}
+
+/// Everything except WinRice's own state folder.
+fn user_side(w: &World) -> crate::sys::fake::Snapshot {
+    let mut s = w.fake.snapshot();
+    s.files.retain(|p, _| !p.starts_with(r"C:\U\LOCAL\STATE"));
+    s
+}
+
+#[test]
+fn restoring_a_point_undoes_what_came_later() {
+    let w = World::new();
+    let pristine = user_side(&w);
+    let store = w.store();
+    let mut conn = db::open_in_memory().expect("db");
+    let g1 = apply_target(
+        &mut conn,
+        &w,
+        &store,
+        &config_target(&store, b"v1", Some(b"t1"), 1),
+        GenKind::Apply,
+    );
+    let after_g1 = user_side(&w);
+    // A later point adds a file g1 never listed.
+    let mut later = config_target(&store, b"v2", None, 2);
+    later.insert(
+        k(r"file:{RoamingAppData}\yasb\extra.css"),
+        file(&store, b"extra"),
+    );
+    apply_target(&mut conn, &w, &store, &later, GenKind::Apply);
+    assert!(w.fake.file(r"C:\u\roaming\yasb\extra.css").is_some());
+
+    let r = restore(&mut conn, &w, &store, Some(g1));
+    assert_eq!(user_side(&w), after_g1, "exactly as at g1, extra.css gone");
+    let target_seq: Option<i64> = conn
+        .query_row(
+            "SELECT target_seq FROM journal ORDER BY txn DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("journal");
+    assert_eq!(target_seq, Some(g1));
+    assert_eq!(active(&conn), Some(r));
+
+    // "As before WinRice": every managed resource back to its first-seen state.
+    restore(&mut conn, &w, &store, None);
+    assert_eq!(user_side(&w), pristine, "zero residue");
+    let (plan, _) = plan_restore(&conn, w.sys(), &store, None).expect("plan");
+    assert!(plan.is_empty(), "nothing left to do");
+
+    assert!(matches!(
+        plan_restore(&conn, w.sys(), &store, Some(999)),
+        Err(EngineError::NoGeneration(999))
+    ));
 }

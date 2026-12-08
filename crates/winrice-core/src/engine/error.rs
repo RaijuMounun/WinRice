@@ -42,9 +42,14 @@ pub enum EngineError {
     /// The plan to run is not the plan that was shown (ADR 0007).
     #[error("the plan changed since it was shown; review it again")]
     PlanChanged,
+    /// The target can't be reached by a plan (spec 003 §4).
+    #[error(transparent)]
+    Plan(#[from] super::plan::PlanError),
     /// A transaction is still pending or needs repair; nothing new may start.
     #[error("transaction {txn} is not finished; it must be repaired first")]
     OpenTransaction { txn: i64 },
+    #[error("there is no restore point {0}")]
+    NoGeneration(i64),
     /// Another WinRice (the app or the CLI) holds the state lock.
     #[error("another WinRice is running; close it and try again")]
     Busy,

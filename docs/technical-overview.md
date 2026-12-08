@@ -140,7 +140,9 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 **Manual changes, retention and cleanup (2026-12-07).** WinRice can now notice when a managed file or registry value was changed outside it: it saves what is there and records a "manual changes" point, and several manual changes in a row become one point. Old restore points are cleaned up by the retention rule (30 by default): the baseline, pinned points, the current and previous point and the newest 30 stay, plus the manual-changes points that sit on a kept point. Then every stored file no kept point needs is deleted. A randomized test runs hundreds of applies, edits, drift checks and cleanups and checks after each step that numbers only grow, the current point and the baseline are never deleted, and every kept point can still be rebuilt from the store.
 
-Test count: 115 tests, all passing. 85 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
+**Restoring a point (2026-12-08).** WinRice remembers how each file and registry value was before it first touched it. Restoring an older point therefore also removes things installed after that point, and "as before WinRice" puts everything back to the untouched state. The randomized test restores random points and checks each result exactly.
+
+Test count: 116 tests, all passing. 86 run against the fake system and an in-memory database; 30 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
 ## To do
 

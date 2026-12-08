@@ -147,6 +147,9 @@ pub fn keep_as_is(
         label_args: "{}".into(),
     };
     let tx = conn.transaction()?;
+    for js in &steps {
+        txn::record_first_seen(&tx, &js.step.key, &js.step.before)?;
+    }
     let seq = txn::insert_generation(&tx, sys, &label, &entries)?;
     tx.execute(
         "UPDATE journal SET status = 'rolled_back', resolution = 'keep_as_is' WHERE txn = ?1",

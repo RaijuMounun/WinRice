@@ -5,8 +5,9 @@
 //! is open while these run.
 
 use super::hash::Hash;
-use super::observe::{Sys, observe};
-use super::resource::ResourceState;
+use super::observe::{Sys, capture, observe};
+use super::plan::{Plan, Snapshot, build};
+use super::resource::{ResourceKey, ResourceState};
 use super::store::BlobStore;
 use super::txn::{self, Entries, GenKind, GenLabel, crashed, open_transaction};
 use super::{EngineError, EngineResult};
@@ -194,8 +195,8 @@ pub fn kept(conn: &Connection, keep: usize) -> EngineResult<BTreeSet<i64>> {
 }
 
 /// Deletes the generations retention doesn't keep, then every stored blob
-/// nothing kept refers to: kept generations, an unfinished transaction's
-/// steps (spec 003 §10). Store strays (temp files of interrupted puts) go
+/// nothing kept refers to: kept generations, first-seen states, an unfinished
+/// transaction's steps (spec 003 §10). Store strays (temp files of interrupted puts) go
 /// too: nothing else writes the store while the state lock is held.
 pub fn prune(conn: &mut Connection, store: &BlobStore<'_>, keep: usize) -> EngineResult<Pruned> {
     let kept = kept(conn, keep)?;
@@ -227,10 +228,12 @@ pub fn prune(conn: &mut Connection, store: &BlobStore<'_>, keep: usize) -> Engin
     Ok(pruned)
 }
 
-/// Every blob a remaining generation or an unfinished transaction refers to.
+/// Every blob a remaining generation, a first-seen state or an unfinished
+/// transaction refers to.
 fn referenced_blobs(conn: &Connection) -> EngineResult<BTreeSet<Hash>> {
     let mut states: Vec<String> = {
-        let mut q = conn.prepare("SELECT DISTINCT state FROM generation_entries")?;
+        let mut q = conn
+            .prepare("SELECT state FROM generation_entries UNION SELECT state FROM first_seen")?;
         q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
     };
     {
@@ -256,6 +259,75 @@ fn referenced_blobs(conn: &Connection) -> EngineResult<BTreeSet<Hash>> {
         }
     }
     Ok(hashes)
+}
+
+/// The entries of generation `seq`.
+pub fn generation_entries(conn: &Connection, seq: i64) -> EngineResult<Entries> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM generations WHERE seq = ?1)",
+        [seq],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(EngineError::NoGeneration(seq));
+    }
+    let mut q =
+        conn.prepare("SELECT resource_key, state, tracked FROM generation_entries WHERE seq = ?1")?;
+    let rows = q.query_map([seq], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
+    })?;
+    let mut entries = Entries::new();
+    for row in rows {
+        let (key, state, tracked) = row?;
+        let bad = || EngineError::BadState(format!("generation {seq} entry {key}"));
+        entries.insert(
+            ResourceKey::parse(&key).map_err(|_| bad())?,
+            (ResourceState::from_db(&state).ok_or_else(bad)?, tracked),
+        );
+    }
+    Ok(entries)
+}
+
+/// What restoring generation `seq` leads to: its entries, plus the first-seen
+/// state of every other resource WinRice manages or has managed (decision
+/// 2026-12-08). A resource installed after `seq` goes back to how it was
+/// before WinRice touched it, usually absent; `None` restores everything to
+/// that state ("as before WinRice").
+pub fn restore_target(conn: &Connection, seq: Option<i64>) -> EngineResult<Snapshot> {
+    let mut target = txn::first_seen(conn)?;
+    for key in txn::active_entries(conn)?.into_keys() {
+        if !target.contains_key(&key) {
+            // Managed before first-seen states existed: nothing to go back to.
+            return Err(EngineError::BadState(format!(
+                "{key} has no first-seen state"
+            )));
+        }
+    }
+    if let Some(seq) = seq {
+        for (key, (state, _)) in generation_entries(conn, seq)? {
+            target.insert(key, state);
+        }
+    }
+    Ok(target)
+}
+
+/// The plan from what is on the system now to [`restore_target`]. Apply it
+/// with `GenKind::Restore` and `target_seq = seq`. The caller checks drift
+/// first (spec 003 §8), so manual changes are recorded before they are undone.
+pub fn plan_restore(
+    conn: &Connection,
+    sys: Sys<'_>,
+    store: &BlobStore<'_>,
+    seq: Option<i64>,
+) -> EngineResult<(Plan, Snapshot)> {
+    let target = restore_target(conn, seq)?;
+    let current = capture(sys, store, target.keys())?;
+    let plan = build(&current, &target)?;
+    Ok((plan, target))
 }
 
 /// Pins or unpins a generation: a pinned one is never pruned.

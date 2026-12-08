@@ -77,6 +77,14 @@ CREATE TABLE journal_steps (
     PRIMARY KEY (txn, idx)
 ) STRICT, WITHOUT ROWID;
 
+-- The state each resource had before WinRice first managed it. Restoring a
+-- generation puts every managed resource it doesn't list back to this state,
+-- so the baseline means: as before WinRice touched anything.
+CREATE TABLE first_seen (
+    resource_key TEXT PRIMARY KEY,
+    state        TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE blobs (
     hash     TEXT    PRIMARY KEY CHECK (length(hash) = 64),
     size     INTEGER NOT NULL,

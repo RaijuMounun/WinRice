@@ -132,7 +132,7 @@ pub fn apply(
             params![txn, idx as i64],
         )?;
     }
-    let seq = commit(conn, sys, txn, label, target)?;
+    let seq = commit(conn, sys, txn, label, target, plan)?;
     Ok(Outcome::Committed { txn, seq })
 }
 
@@ -314,7 +314,8 @@ pub fn roll_back(
     let steps = load_steps(conn, txn)?;
     // Temp files first: a leftover one would keep a folder from being removed.
     clean_all(conn, sys, txn, &steps)?;
-    let mut kept: Vec<(ResourceKey, ResourceState, bool)> = Vec::new();
+    // Key, current state, tracked, and the state before the transaction.
+    let mut kept: Vec<(ResourceKey, ResourceState, bool, ResourceState)> = Vec::new();
     for js in steps.iter().rev() {
         match undo(sys, store, &js.step, txn, js.idx) {
             Ok(changed) => {
@@ -348,7 +349,7 @@ pub fn roll_back(
                         format!("kept the current content: {error}")
                     ],
                 )?;
-                kept.push((js.step.key.clone(), state, tracked));
+                kept.push((js.step.key.clone(), state, tracked, js.step.before.clone()));
             }
             Err(error) => {
                 let tx = conn.transaction()?;
@@ -371,7 +372,8 @@ pub fn roll_back(
         None
     } else {
         let mut entries = active_entries(&tx)?;
-        for (key, state, tracked) in kept {
+        for (key, state, tracked, before) in kept {
+            record_first_seen(&tx, &key, &before)?;
             entries.insert(key, (state, tracked));
         }
         let label = GenLabel {
@@ -506,20 +508,62 @@ pub(crate) fn insert_generation(
     Ok(seq)
 }
 
+/// Records the state `key` had before WinRice first managed it. Only the
+/// first call for a key counts.
+pub(crate) fn record_first_seen(
+    conn: &Connection,
+    key: &ResourceKey,
+    state: &ResourceState,
+) -> EngineResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO first_seen (resource_key, state) VALUES (?1, ?2)",
+        params![key.as_str(), state.to_db()],
+    )?;
+    Ok(())
+}
+
+/// Every first-seen state.
+pub fn first_seen(conn: &Connection) -> EngineResult<Snapshot> {
+    let mut q = conn.prepare("SELECT resource_key, state FROM first_seen")?;
+    let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = Snapshot::new();
+    for row in rows {
+        let (key, state) = row?;
+        let bad = || EngineError::BadState(format!("first-seen entry {key}"));
+        out.insert(
+            ResourceKey::parse(&key).map_err(|_| bad())?,
+            ResourceState::from_db(&state).ok_or_else(bad)?,
+        );
+    }
+    Ok(out)
+}
+
 /// Records `target` as the new active generation and closes the journal, in
 /// one SQLite transaction, then deletes the transaction's temp files.
+///
+/// A resource managed for the first time gets its first-seen state: the
+/// `before` of its step, or its target state when no step changed it.
 fn commit(
     conn: &mut Connection,
     sys: Sys<'_>,
     txn: i64,
     label: &GenLabel,
     target: &Snapshot,
+    plan: &Plan,
 ) -> EngineResult<i64> {
     let entries: Entries = target
         .iter()
         .map(|(k, s)| (k.clone(), (s.clone(), true)))
         .collect();
     let tx = conn.transaction()?;
+    for (key, state) in target {
+        let before = plan
+            .steps
+            .iter()
+            .find(|s| s.key == *key)
+            .map_or(state, |s| &s.before);
+        record_first_seen(&tx, key, before)?;
+    }
     let seq = insert_generation(&tx, sys, label, &entries)?;
     tx.execute(
         "UPDATE journal SET status = 'committed' WHERE txn = ?1",
