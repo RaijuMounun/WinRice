@@ -45,6 +45,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 
   Run `clean_all` only after that check, or have it skip backups whose content is a step's `before` while the target is missing. Add the fake test described above to the level 2 suite: crash `AfterEffect` combined with a `ReplaceIncomplete` fault at every replace call.
 
+- **Resolution (fixed 2026-12-08):** `step::repair_half_replace` runs for every step before `roll_back` deletes any temp file. A `WriteFile` step whose target is missing while a backup holds the old content (the forward backup holds `before`, the undo backup holds `after`) gets `before` written back from the store. A file the user deleted leaves no such backup and stays deleted. A failure there sets `needs_repair` like any failed undo. Test: `a_crash_in_a_half_done_replace_is_recoverable` crashes at every call, with the replace half-done in the forward pass and in the undo pass; it failed with this exact symptom before the fix. Not changed: `resolve --keep-as-is` still deletes the backups without this repair, because it promises to change nothing on the system; the old content stays in the store.
+
 ## 2. Rollback and recovery judge steps that never ran, which records spurious "kept changes" or "needs repair"
 
 - **Severity:** important

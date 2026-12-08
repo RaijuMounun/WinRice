@@ -312,7 +312,16 @@ pub fn roll_back(
     txn: i64,
 ) -> EngineResult<Rollback> {
     let steps = load_steps(conn, txn)?;
-    // Temp files first: a leftover one would keep a folder from being removed.
+    // A replace cut in half by a crash keeps the old content only in its
+    // backup file, so finish it before any backup is deleted.
+    for js in steps.iter().rev() {
+        match step::repair_half_replace(sys, store, &js.step, txn, js.idx) {
+            Ok(_) => {}
+            Err(error) if crashed(&error) => return Err(error),
+            Err(error) => return needs_repair(conn, txn, js.idx, error),
+        }
+    }
+    // Temp files next: a leftover one would keep a folder from being removed.
     clean_all(conn, sys, txn, &steps)?;
     // Key, current state, tracked, and the state before the transaction.
     let mut kept: Vec<(ResourceKey, ResourceState, bool, ResourceState)> = Vec::new();
@@ -351,19 +360,7 @@ pub fn roll_back(
                 )?;
                 kept.push((js.step.key.clone(), state, tracked, js.step.before.clone()));
             }
-            Err(error) => {
-                let tx = conn.transaction()?;
-                tx.execute(
-                    "UPDATE journal_steps SET reason = ?3 WHERE txn = ?1 AND idx = ?2",
-                    params![txn, js.idx as i64, error.to_string()],
-                )?;
-                tx.execute(
-                    "UPDATE journal SET status = 'needs_repair' WHERE txn = ?1",
-                    [txn],
-                )?;
-                tx.commit()?;
-                return Ok(Rollback::NeedsRepair(error));
-            }
+            Err(error) => return needs_repair(conn, txn, js.idx, error),
         }
     }
     clean_all(conn, sys, txn, &steps)?;
@@ -389,6 +386,27 @@ pub fn roll_back(
     )?;
     tx.commit()?;
     Ok(Rollback::Done { drift_seq })
+}
+
+/// Stops a rollback at step `idx`: the reason goes on the step and the
+/// transaction is marked `needs_repair`.
+fn needs_repair(
+    conn: &mut Connection,
+    txn: i64,
+    idx: usize,
+    error: EngineError,
+) -> EngineResult<Rollback> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE journal_steps SET reason = ?3 WHERE txn = ?1 AND idx = ?2",
+        params![txn, idx as i64, error.to_string()],
+    )?;
+    tx.execute(
+        "UPDATE journal SET status = 'needs_repair' WHERE txn = ?1",
+        [txn],
+    )?;
+    tx.commit()?;
+    Ok(Rollback::NeedsRepair(error))
 }
 
 /// Undoes one step if it is done. `Ok(true)` when it acted.

@@ -342,3 +342,85 @@ fn a_crash_at_any_call_is_recoverable() {
         }
     }
 }
+
+/// Review finding 1 (2026-12-08): a crash between the two renames of a
+/// replace leaves the target missing and its old content only in the backup
+/// file. Recovery must put the old content back, not record the missing file
+/// as the user's change. Crashes at every call, with `config.yaml`'s replace
+/// half-done in the forward pass, or in the undo pass after a later step
+/// fails.
+#[test]
+fn a_crash_in_a_half_done_replace_is_recoverable() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let forward = |w: &World| {
+        w.fake
+            .inject(CONFIG, FaultOn::Write, SysError::ReplaceIncomplete, Some(1));
+    };
+    let undo = |w: &World| {
+        w.fake.inject_after(
+            CONFIG,
+            FaultOn::Write,
+            SysError::ReplaceIncomplete,
+            1,
+            Some(1),
+        );
+        w.fake.inject(
+            &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+            FaultOn::Write,
+            SysError::AccessDenied,
+            Some(1),
+        );
+    };
+    for (name, faults) in [("forward", &forward as &dyn Fn(&World)), ("undo", &undo)] {
+        let calls = {
+            let w = World::new();
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            let mut conn = db::open_in_memory().expect("db");
+            faults(&w);
+            let start = w.fake.calls();
+            let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            w.fake.calls() - start
+        };
+        for n in 1..=calls {
+            for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+                let at = format!("{name}: call {n} {point:?}");
+                let w = World::new();
+                let store = w.store();
+                let (plan, target) = w.plan(&store);
+                let mut conn = db::open_in_memory().expect("db");
+                let before = w.fake.snapshot();
+                faults(&w);
+                w.fake.crash_at(n, point);
+                let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+                if !w.fake.has_crashed() {
+                    continue; // the run ended sooner than call n
+                }
+                w.fake.restart();
+                // A fault not reached before the crash fires now; the next
+                // start (or "retry") gets past it.
+                let Some(txn) = open_transaction(&conn).expect("query") else {
+                    // Crashed in the pre-check or after the commit.
+                    assert!(
+                        active(&conn).is_some() || w.fake.snapshot() == before,
+                        "{at}"
+                    );
+                    continue;
+                };
+                let mut result = roll_back(&mut conn, w.sys(), &store, txn).expect("recover");
+                for _ in 0..2 {
+                    if matches!(result, Rollback::NeedsRepair(_)) {
+                        result = roll_back(&mut conn, w.sys(), &store, txn).expect("retry");
+                    }
+                }
+                assert!(
+                    matches!(result, Rollback::Done { drift_seq: None }),
+                    "{at}: {result:?}"
+                );
+                assert_eq!(journal_status(&conn, txn), "rolled_back", "{at}");
+                assert_eq!(active(&conn), None, "{at}: no kept changes");
+                assert_eq!(w.fake.snapshot(), before, "{at}");
+            }
+        }
+    }
+}

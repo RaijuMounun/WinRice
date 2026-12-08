@@ -6,13 +6,14 @@
 //! transaction be rolled back, or a crashed one recovered, by reading the
 //! system instead of trusting what the journal last recorded.
 
+use super::hash::Hash;
 use super::observe::{Sys, read_state};
 use super::plan::{Step, StepKind};
 use super::resource::{KeyKind, ResourceKey, ResourceState};
 use super::store::BlobStore;
 use super::{EngineError, EngineResult};
 use crate::sys::retry::{RetryPolicy, with_retry};
-use crate::sys::{HkcuKey, SysError};
+use crate::sys::{HkcuKey, Node, SysError};
 use std::path::{Path, PathBuf};
 
 /// Which run of a step a temp name belongs to: the step itself or its
@@ -220,6 +221,51 @@ fn write_file(
             Err(e)
         }
     }
+}
+
+/// Finishes a replace a crash cut in half, before temp files are cleaned
+/// (spec 003 §4: rollback restores the target from the store).
+///
+/// `ReplaceFileW` is two renames: target to backup, then temp to target. A
+/// crash between them leaves the target missing and its old content at the
+/// backup name: `before` for the forward pass, `after` for the undo pass.
+/// Such a backup is the evidence; a file the user deleted leaves none and
+/// stays deleted. Puts `before` back from the store and returns `true`.
+pub fn repair_half_replace(
+    sys: Sys<'_>,
+    store: &BlobStore<'_>,
+    step: &Step,
+    txn: i64,
+    idx: usize,
+) -> EngineResult<bool> {
+    let (ResourceState::File { hash: before, .. }, ResourceState::File { hash: after, .. }) =
+        (&step.before, &step.after)
+    else {
+        return Ok(false);
+    };
+    let path = match path_of(sys, &step.key) {
+        Ok(p) => p,
+        Err(EngineError::Sys(SysError::LinkRefused)) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    match sys.fs.node(&path) {
+        Ok(Node::Absent) => {}
+        Ok(_) | Err(SysError::NotFound) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    let holds = |pass: Pass, hash: &Hash| -> EngineResult<bool> {
+        let (_, backup) = temp_names(&path, txn, idx, pass);
+        match sys.fs.read(&backup) {
+            Ok(data) => Ok(Hash::of(&data) == *hash),
+            Err(SysError::NotFound) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    };
+    if !(holds(Pass::Forward, before)? || holds(Pass::Undo, after)?) {
+        return Ok(false);
+    }
+    restore_before(sys, store, step, &path, txn, idx)?;
+    Ok(true)
 }
 
 /// Writes `before` back after a half-done replace, through the undo pass's
