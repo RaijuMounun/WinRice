@@ -351,3 +351,55 @@ fn the_guard_sees_through_case_prefixes_and_junctions() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Review finding 13 (2026-12-08): a plan's id covers its target, and a
+/// commit makes every other saved plan stale.
+#[test]
+fn plan_ids_cover_the_target_and_a_commit_drops_other_plans() {
+    let env = Env::new("plans");
+    let write = |name: &str, extra: &str| {
+        let p = env.dir.path().join(name);
+        std::fs::write(
+            &p,
+            format!(
+                r#"{{ "resources": [
+                    {{ "key": "file:{{RoamingAppData}}\\yasb\\config.yaml", "from": "new.yaml" }}{extra}
+                ] }}"#
+            ),
+        )
+        .expect("desired");
+        p.to_string_lossy().into_owned()
+    };
+    // The same single step; the second also lists a folder that is already there.
+    let a = write("a.json", "");
+    let b = write("b.json", r#", { "key": "dir:{RoamingAppData}\\yasb" }"#);
+    let (out, plan_a) = env.run(&["plan", &a]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (out, plan_b) = env.run(&["plan", &b]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(plan_a["hash"], plan_b["hash"], "same steps");
+    assert_ne!(plan_a["plan"], plan_b["plan"], "different targets");
+
+    let (out, _) = env.run(&[
+        "apply",
+        plan_a["plan"].as_str().expect("id"),
+        "--hash",
+        plan_a["hash"].as_str().expect("hash"),
+    ]);
+    assert!(out.status.success());
+    let (out, _) = env.run(&[
+        "apply",
+        plan_b["plan"].as_str().expect("id"),
+        "--hash",
+        plan_b["hash"].as_str().expect("hash"),
+    ]);
+    assert!(!out.status.success(), "stale after the commit");
+}

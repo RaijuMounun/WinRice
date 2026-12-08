@@ -175,7 +175,8 @@ pub fn keep_as_is(
 }
 
 /// Deletes temp files that an earlier run had to leave (held open then).
-fn retry_ledger_temps(conn: &Connection, sys: Sys<'_>) -> EngineResult<()> {
+/// Part of [`recover`]; on its own before [`keep_as_is`].
+pub fn retry_ledger_temps(conn: &Connection, sys: Sys<'_>) -> EngineResult<()> {
     let items: Vec<(String, String)> = {
         let mut q = conn.prepare("SELECT item, data FROM app_ledger WHERE kind = ?1")?;
         q.query_map([LEDGER_TEMP_KIND], |r| Ok((r.get(0)?, r.get(1)?)))?

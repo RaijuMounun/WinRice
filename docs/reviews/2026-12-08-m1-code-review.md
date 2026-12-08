@@ -198,6 +198,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   - A `prune` failure after a successful commit also exits 1, though the change was applied.
 - **Suggested fix:** after the journal exists, map an unexpected error to exit 4 (or a new code), and say that recovery runs at the next start. Report a prune failure as a warning, keeping exit 0.
 
+- **Resolution (fixed 2026-12-08):** an error from `txn::apply` while a transaction is open exits 4 with "interrupted, recovery runs at the next start"; a prune failure after a commit is reported as a warning (`prune_error` in `--json`) with exit 0. Not covered by a test: both need a database error mid-apply, which the CLI tests can't inject.
+
 ## 13. Saved plans: the id covers only the steps, and their content can be pruned
 
 - **Severity:** minor
@@ -208,6 +210,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   - Also, `prune` (run after every commit) doesn't count saved plans. The content a pending `plan` put into the store can be deleted, and the later `apply` then fails with "content … is not in the store".
 - **Suggested fix:** include the target snapshot in the id (or hash it into the plan hash), and either re-read `from` files at `apply` or refuse stale plans clearly. Optionally keep the blobs of saved plans during pruning.
 
+- **Resolution (fixed 2026-12-08):** the plan id is the hash of the whole saved plan (kind, target generation, plan hash and target), and a commit deletes every saved plan, so a stale plan can neither run with another's target nor point at pruned content. Test: `plan_ids_cover_the_target_and_a_commit_drops_other_plans` (same steps, different targets, different ids; the second plan is refused after the first commits). It failed on the shared id before the fix.
+
 ## 14. Registry symbolic links under the test key are followed
 
 - **Severity:** minor
@@ -216,6 +220,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **What goes wrong:** the CLI guard checks the key's text only. A key under `HKCU\Software\WinRice-Test` that is a registry symbolic link (`REG_LINK`, which a standard user can create inside HKCU) redirects reads and writes to another HKCU key. Files get reparse-point checks; the registry has none.
 - **Suggested fix:** open each key level with `REG_OPTION_OPEN_LINK` and refuse a link, like file reparse points (spec 003 §4). Low priority until packs can name registry keys.
 
+- **Not fixed now (deferred, 2026-12-08):** as the review says, low priority until packs can name registry keys; in M1 only `HKCU\Software\WinRice-Test` is reachable. Recorded as an open item in `decisions.md` for spec 005 (tool adapter), to refuse registry links like file reparse points.
+
 ## 15. `resolve --keep-as-is` first retries the rollback
 
 - **Severity:** minor
@@ -223,6 +229,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **Where:** `crates/winrice-cli/src/main.rs:300,549`
 - **What goes wrong:** start-up recovery runs before every command, so `resolve --keep-as-is` first re-runs the rollback (counting a retry). If the blocking file was freed in the meantime, it undoes more steps, or everything, before "keeping". That follows spec §7's start-up order, but not §12's "changes nothing on the system" as a user reads it. The engine-level test checks `keep_as_is` alone.
 - **Suggested fix:** for `resolve --keep-as-is`, skip the start-up rollback (still clean ledger temps). Or state in spec 003 §11 that a retry always comes first.
+
+- **Resolution (fixed 2026-12-08):** `resolve --keep-as-is` no longer runs the start-up rollback; it only retries deleting leftover temp files (`recovery::retry_ledger_temps`, now public) and then keeps things as they are. Spec 003 section 11 says so. Not covered by a CLI test: reaching "needs repair" through the CLI needs a file held open past the 10-second retry budget; the engine path is covered by the `keep_as_is` tests.
 
 ## 16. "Needs repair" details list kept conflicts and stale reasons as pending
 

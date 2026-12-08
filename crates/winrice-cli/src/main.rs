@@ -243,12 +243,18 @@ mod app {
         state.join("plans")
     }
 
-    fn plan_id(hash: &Hash) -> String {
-        hash.to_hex()[..12].to_owned()
+    /// Saved plans are valid until the next change: a commit deletes them
+    /// all, so a stale plan's content can't have been pruned from the store
+    /// (review finding 13).
+    fn drop_saved_plans(state: &Path) {
+        if let Ok(entries) = std::fs::read_dir(plans_dir(state)) {
+            for e in entries.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 
     fn save_plan(state: &Path, plan: &Plan, saved: &Saved) -> Res<String> {
-        let id = plan_id(&plan.hash);
         let target: serde_json::Map<String, Value> = saved
             .target
             .iter()
@@ -260,6 +266,9 @@ mod app {
             "hash": plan.hash.to_hex(),
             "target": target,
         });
+        // The id covers the target too: two plans with the same steps can
+        // still record different managed sets (review finding 13).
+        let id = Hash::of(doc.to_string().as_bytes()).to_hex()[..12].to_owned();
         let dir = plans_dir(state);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(format!("{id}.json")), doc.to_string())
@@ -367,8 +376,22 @@ mod app {
         let _lock = StateLock::acquire(&fs, state).map_err(err)?;
         let mut conn = db::open(&state.join("winrice.db")).map_err(err)?;
         let store = BlobStore::open(&sys_impl, &clock, &state.join("store")).map_err(err)?;
-        let recovered = recovery::recover(&mut conn, sys, &store).map_err(err)?;
-        let blocked = matches!(recovered, Recovery::NeedsRepair(_));
+        // "Keep things as they are" accepts the system as it is now, so it
+        // doesn't retry the rollback first (review finding 15).
+        let keeping = matches!(
+            cli.command,
+            Command::Resolve {
+                keep_as_is: true,
+                ..
+            }
+        );
+        let recovered = if keeping {
+            recovery::retry_ledger_temps(&conn, sys).map_err(err)?;
+            Recovery::Clean
+        } else {
+            recovery::recover(&mut conn, sys, &store).map_err(err)?
+        };
+        let blocked = keeping || matches!(recovered, Recovery::NeedsRepair(_));
         let drift = if blocked {
             None
         } else {
@@ -466,17 +489,47 @@ mod app {
                         label,
                         target_seq: saved.target_seq,
                     },
-                )
-                .map_err(err)?;
+                );
+                let outcome = match outcome {
+                    Ok(o) => o,
+                    // Failed after the journal was written: the system may be
+                    // half-applied until recovery runs (review finding 12).
+                    Err(e) if txn::open_transaction(&conn).ok().flatten().is_some() => {
+                        print(
+                            cli.json,
+                            &json!({ "interrupted": e.to_string() }),
+                            &format!("interrupted, recovery runs at the next start: {e}"),
+                        );
+                        return Ok(ExitCode::from(EXIT_NEEDS_REPAIR));
+                    }
+                    Err(e) => return Err(err(e)),
+                };
                 let _ = std::fs::remove_file(plans_dir(state).join(format!("{plan_id}.json")));
                 match outcome {
                     Outcome::Committed { txn, seq } => {
-                        let keep = history::retention(&conn).map_err(err)?;
-                        let pruned = history::prune(&mut conn, &store, keep).map_err(err)?;
+                        drop_saved_plans(state);
+                        // The change is applied; a failed cleanup only warns.
+                        let pruned = history::retention(&conn)
+                            .and_then(|keep| history::prune(&mut conn, &store, keep));
+                        let (pruned_json, warning) = match &pruned {
+                            Ok(p) => (json!(p.generations), String::new()),
+                            Err(e) => (
+                                Value::Null,
+                                format!("\nwarning: old restore points not cleaned up: {e}"),
+                            ),
+                        };
                         print(
                             cli.json,
-                            &json!({ "committed": { "txn": txn, "seq": seq }, "pruned": pruned.generations, "start": start }),
-                            &format!("applied: restore point {seq} ({} steps)", plan.steps.len()),
+                            &json!({
+                                "committed": { "txn": txn, "seq": seq },
+                                "pruned": pruned_json,
+                                "prune_error": pruned.as_ref().err().map(ToString::to_string),
+                                "start": start,
+                            }),
+                            &format!(
+                                "applied: restore point {seq} ({} steps){warning}",
+                                plan.steps.len()
+                            ),
                         );
                         Ok(ExitCode::SUCCESS)
                     }

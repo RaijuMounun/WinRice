@@ -138,7 +138,7 @@ Drift is any managed resource whose current state differs from the active genera
 - `history`: generations, newest first.
 - `resolve --retry` / `resolve --keep-as-is`: re-run recovery, or take the last-resort way out (section 7).
 - `doctor`: checks the store (every referenced blob exists and matches its hash) and the schema version.
-- Plans are saved under `<state>\plans\<id>.json`. `apply` rebuilds the plan from the current system and refuses if the hash differs. Exit codes: 0 done, 1 error or refused, 3 rolled back, 4 needs repair (added 2026-12-08).
+- Plans are saved under `<state>\plans\<id>.json`. `apply` rebuilds the plan from the current system and refuses if the hash differs. Exit codes: 0 done, 1 error or refused, 3 rolled back, 4 needs repair (added 2026-12-08). The plan id covers the target as well as the steps, and a commit deletes every saved plan (a plan is valid until the next change). Exit 4 also when an apply is interrupted after its journal was written; recovery runs at the next start. A failed prune after a commit is a warning, exit 0. `resolve --keep-as-is` doesn't retry the rollback first; it only deletes leftover temp files, then keeps things as they are (review findings 12, 13, 15).
 - `--json` on every command for scripts and agents. A test-only build flag adds `--crash-after <n>`, which aborts after the n-th system call so crash recovery can be exercised from the command line.
 
 ## 12. Acceptance
