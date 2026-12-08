@@ -13,7 +13,7 @@ use super::txn::{
     self, Entries, GenKind, GenLabel, LEDGER_TEMP_KIND, Rollback, crashed, load_steps,
     open_transaction,
 };
-use super::{EngineError, EngineResult, step};
+use super::{EngineResult, step};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// What the start found and did.
@@ -50,7 +50,16 @@ pub fn recover(
     let Some(txn) = open_transaction(conn)? else {
         return Ok(Recovery::Clean);
     };
-    match txn::roll_back(conn, sys, store, txn)? {
+    let rolled = match txn::roll_back(conn, sys, store, txn) {
+        Ok(r) => r,
+        Err(e) if crashed(&e) => return Err(e),
+        // An error the rollback couldn't put on a step (a full disk while
+        // saving content, a database error) needs repair too: the block
+        // holds, the attempt is counted, and "keep things as they are"
+        // stays reachable (review finding 10).
+        Err(e) => txn::stop_rollback(conn, txn, e)?,
+    };
+    match rolled {
         Rollback::Done { drift_seq } => Ok(Recovery::RolledBack { txn, drift_seq }),
         Rollback::NeedsRepair(_) => {
             conn.execute(
@@ -173,7 +182,9 @@ fn retry_ledger_temps(conn: &Connection, sys: Sys<'_>) -> EngineResult<()> {
             .and_then(|rest| rest.split_once(':'))
             .and_then(|(t, i)| Some((t.parse::<i64>().ok()?, i.parse::<usize>().ok()?)));
         let (Some((txn, idx)), Ok(key)) = (parsed, ResourceKey::parse(&data)) else {
-            return Err(EngineError::BadState(format!("app ledger item {item}")));
+            // Not ours to understand; it must not block every start
+            // (review finding 10). The row stays for a later look.
+            continue;
         };
         match step::clean_temps(sys, &key, txn, idx) {
             Ok(()) => {

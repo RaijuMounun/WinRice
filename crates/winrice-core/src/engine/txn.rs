@@ -406,6 +406,23 @@ pub fn roll_back(
     Ok(Rollback::Done { drift_seq })
 }
 
+/// Stops a rollback that failed with an error no step reported: the reason
+/// goes on the newest step still done (the rollback works newest first, so
+/// it stopped there or before), else on the first step.
+pub(crate) fn stop_rollback(
+    conn: &mut Connection,
+    txn: i64,
+    error: EngineError,
+) -> EngineResult<Rollback> {
+    let idx: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(idx), 0) FROM journal_steps WHERE txn = ?1 AND status = 'done'",
+        [txn],
+        |r| r.get(0),
+    )?;
+    let error = EngineError::BadState(format!("rollback failed: {error}"));
+    needs_repair(conn, txn, idx as usize, error)
+}
+
 /// Stops a rollback at step `idx`: the reason goes on the step and the
 /// transaction is marked `needs_repair`.
 fn needs_repair(

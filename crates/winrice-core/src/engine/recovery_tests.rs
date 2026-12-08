@@ -328,3 +328,55 @@ fn an_unreadable_kept_change_records_the_last_known_state() {
         "the state before WinRice, its last known one"
     );
 }
+
+/// Review finding 10 (2026-12-08): recovery that fails with an error (here a
+/// full disk while saving the user's changed content) sets "needs repair"
+/// instead of failing every start, so "keep things as they are" works.
+#[test]
+fn a_recovery_error_needs_repair_and_keep_as_is_still_works() {
+    let (_, at) = calls_of_apply(r"replace C:\U\ROAMING\YASB\CONFIG.YAML");
+    let (w, mut conn) = crashed_world(at, CrashPoint::AfterEffect);
+    let store = w.store();
+    let edit = b"edited by the user";
+    let config = Path::new(r"C:\u\roaming\yasb\config.yaml");
+    w.fake.remove_file(config).expect("remove");
+    w.fake.put_file(config, edit);
+    let hex = crate::engine::hash::Hash::of(edit).to_hex();
+    let temp = format!(r"C:\u\local\state\store\{}\{hex}.tmp", &hex[..2]);
+    w.fake
+        .inject(&temp, FaultOn::Write, SysError::DiskFull, None);
+
+    let r = recover(&mut conn, w.sys(), &store).expect("no error");
+    let Recovery::NeedsRepair(info) = r else {
+        panic!("{r:?}");
+    };
+    assert_eq!(info.retries, 1);
+    assert!(
+        info.pending
+            .iter()
+            .any(|(_, why)| why.contains("disk is full")),
+        "{info:?}"
+    );
+
+    w.fake.clear_faults();
+    let seq = keep_as_is(&mut conn, w.sys(), &store).expect("keep");
+    assert!(seq.is_some());
+    assert_eq!(w.fake.read(config), Ok(edit.to_vec()), "nothing changed");
+}
+
+/// A ledger row WinRice can't parse doesn't stop the start.
+#[test]
+fn a_bad_ledger_row_is_skipped() {
+    let w = World::new();
+    let store = w.store();
+    let mut conn = db::open_in_memory().expect("db");
+    conn.execute(
+        "INSERT INTO app_ledger (item, kind, data) VALUES ('temp:x', ?1, 'nonsense')",
+        [crate::engine::txn::LEDGER_TEMP_KIND],
+    )
+    .expect("insert");
+    assert_eq!(
+        recover(&mut conn, w.sys(), &store).expect("recover"),
+        Recovery::Clean
+    );
+}

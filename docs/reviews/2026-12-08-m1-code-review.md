@@ -178,6 +178,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   The journal stays `pending`, `retries` is not counted, and since the CLI runs `recover` before every command, `resolve --keep-as-is` is never reached. The last-resort exit can't be used in exactly the situation it exists for.
 - **Suggested fix:** if recovery fails, record the failure (count the retry, set `needs_repair` with the error), and let `status` and `resolve --keep-as-is` continue. Skip ledger rows that can't be parsed (log them) instead of failing.
 
+- **Resolution (fixed 2026-12-08):** when `roll_back` fails with an error that no step reported, `recover` now sets `needs_repair` (reason on the newest step still done, prefixed "rollback failed") and counts the attempt, instead of returning the error; the CLI then reaches `status` and `resolve --keep-as-is`. A ledger row that can't be parsed is skipped instead of failing every start. Tests: `a_recovery_error_needs_repair_and_keep_as_is_still_works` (a full disk while saving the user's content) and `a_bad_ledger_row_is_skipped`; both failed before the fix. A database that can't be written at all still fails the start: there is nowhere to record anything.
+
 ## 11. File changes are not flushed before the database commit
 
 - **Severity:** minor
