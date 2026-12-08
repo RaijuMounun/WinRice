@@ -201,6 +201,11 @@ fn list_key_names_subkeys_and_values(b: &dyn Backend) {
         .expect("delete");
 }
 
+/// HKCU can be flushed (review finding 11).
+fn flush_works(b: &dyn Backend) {
+    assert_eq!(b.reg().flush(), Ok(()));
+}
+
 macro_rules! contract {
     ($($check:ident),* $(,)?) => {
         mod fake {
@@ -229,4 +234,5 @@ contract!(
     value_names_ignore_case,
     missing_keys,
     list_key_names_subkeys_and_values,
+    flush_works,
 );

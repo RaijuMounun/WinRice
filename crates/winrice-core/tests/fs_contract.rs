@@ -185,6 +185,14 @@ fn read_only_files_are_kept(b: &dyn Backend) {
     assert_eq!(fs.node(&root.join("ro.old")), Ok(Node::Absent));
 }
 
+/// A folder can be flushed; a missing one is not found (review finding 11).
+fn flush_dir_works_on_folders(b: &dyn Backend) {
+    let (fs, root) = (b.fs(), b.root());
+    fs.write_new(&root.join("a"), b"x").expect("write");
+    assert_eq!(fs.flush_dir(&root), Ok(()));
+    assert_eq!(fs.flush_dir(&root.join("gone")), Err(SysError::NotFound));
+}
+
 fn hold_is_exclusive(b: &dyn Backend) {
     let (fs, root) = (b.fs(), b.root());
     let lock = root.join("lock");
@@ -301,6 +309,7 @@ macro_rules! contract {
 }
 
 contract!(
+    flush_dir_works_on_folders,
     write_new_and_replace,
     replace_refuses_folders_and_links,
     read_only_files_are_kept,

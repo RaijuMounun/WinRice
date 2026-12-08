@@ -56,6 +56,9 @@ impl Fs for Crashing<'_> {
     fn list_dir(&self, path: &Path) -> SysResult<Vec<String>> {
         self.after(self.fs.list_dir(path))
     }
+    fn flush_dir(&self, path: &Path) -> SysResult<()> {
+        self.after(self.fs.flush_dir(path))
+    }
     fn hold(&self, path: &Path) -> SysResult<Held<'_>> {
         // Taking the state lock is not counted: a crash before it proves nothing.
         self.fs.hold(path)
@@ -80,6 +83,9 @@ impl Registry for Crashing<'_> {
     }
     fn delete_value(&self, key: &HkcuKey, name: &str) -> SysResult<()> {
         self.after(self.reg.delete_value(key, name))
+    }
+    fn flush(&self) -> SysResult<()> {
+        self.after(self.reg.flush())
     }
     fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {
         self.after(self.reg.list_key(key))

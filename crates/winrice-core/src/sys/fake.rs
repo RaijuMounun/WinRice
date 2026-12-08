@@ -552,6 +552,15 @@ impl Fs for FakeSystem {
         })
     }
 
+    fn flush_dir(&self, path: &Path) -> SysResult<()> {
+        let p = fold_path(path);
+        self.call("flush_dir", &p, false, |s| match s.node(&p) {
+            Some(FakeNode::Dir) => Ok(()),
+            None => Err(SysError::NotFound),
+            Some(_) => Err(SysError::InvalidPath(p.clone())),
+        })
+    }
+
     fn hold(&self, path: &Path) -> SysResult<Held<'_>> {
         let p = fold_path(path);
         let written = path.to_string_lossy().replace('/', "\\");
@@ -635,6 +644,10 @@ impl Registry for FakeSystem {
             s.keys.remove(&k);
             Ok(())
         })
+    }
+
+    fn flush(&self) -> SysResult<()> {
+        self.call("flush", "HKCU", false, |_| Ok(()))
     }
 
     fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {

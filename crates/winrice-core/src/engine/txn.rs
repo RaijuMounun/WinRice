@@ -386,6 +386,7 @@ pub fn roll_back(
         }
     }
     clean_all(conn, sys, txn, &steps)?;
+    flush_touched(sys, ran.iter().map(|js| &js.step))?;
     let tx = conn.transaction()?;
     let drift_seq = if kept.is_empty() {
         None
@@ -408,6 +409,34 @@ pub fn roll_back(
     )?;
     tx.commit()?;
     Ok(Rollback::Done { drift_seq })
+}
+
+/// Writes the folders and the registry the steps touched to disk before the
+/// database records the result, so a power loss can't keep the record and
+/// lose the change (review finding 11). Best effort: a folder that can't be
+/// flushed doesn't undo what was done.
+fn flush_touched<'s>(sys: Sys<'_>, steps: impl Iterator<Item = &'s Step>) -> EngineResult<()> {
+    let mut folders = std::collections::BTreeSet::new();
+    let mut registry = false;
+    for s in steps {
+        match s.key.path() {
+            Some(vpath) => {
+                if let Some(parent) = sys.roots.join(vpath).parent() {
+                    folders.insert(parent.to_path_buf());
+                }
+            }
+            None => registry = true,
+        }
+    }
+    for folder in &folders {
+        if let Err(SysError::Crashed) = sys.fs.flush_dir(folder) {
+            return Err(SysError::Crashed.into());
+        }
+    }
+    if registry && let Err(SysError::Crashed) = sys.reg.flush() {
+        return Err(SysError::Crashed.into());
+    }
+    Ok(())
 }
 
 /// How the reason of a step whose resource someone else changed starts:
@@ -631,6 +660,7 @@ fn commit(
         .iter()
         .map(|(k, s)| (k.clone(), (s.clone(), true)))
         .collect();
+    flush_touched(sys, plan.steps.iter())?;
     let tx = conn.transaction()?;
     for (key, state) in target {
         let before = plan

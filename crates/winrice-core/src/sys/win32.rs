@@ -310,6 +310,17 @@ impl Fs for WinFs {
         Ok(names)
     }
 
+    fn flush_dir(&self, path: &Path) -> SysResult<()> {
+        // A folder opens with backup semantics; FlushFileBuffers needs write
+        // access to it. No reparse point is followed.
+        let dir = OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(map_io)?;
+        dir.sync_all().map_err(map_io)
+    }
+
     fn hold(&self, path: &Path) -> SysResult<Held<'_>> {
         // A junction to a folder would only fail with ACCESS_DENIED below;
         // name it for what it is. The tag check after opening covers a link
@@ -359,8 +370,8 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE,
     REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_OPENED_EXISTING_KEY,
     REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-    RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
-    RegQueryInfoKeyW,
+    RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegFlushKey,
+    RegOpenKeyExW, RegQueryInfoKeyW,
 };
 
 use windows_sys::Wdk::System::Registry::{
@@ -638,6 +649,11 @@ impl Registry for WinRegistry {
         let name = wide_str(name)?;
         // SAFETY: `name` is NUL-terminated.
         check(unsafe { RegDeleteValueW(k.0, name.as_ptr()) })
+    }
+
+    fn flush(&self) -> SysResult<()> {
+        // SAFETY: a predefined key handle.
+        check(unsafe { RegFlushKey(HKEY_CURRENT_USER) })
     }
 
     fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames> {

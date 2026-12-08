@@ -98,6 +98,10 @@ pub trait Fs: std::fmt::Debug {
     /// owner. A file someone else holds gives [`SysError::SharingViolation`];
     /// a link is refused.
     fn hold(&self, path: &Path) -> SysResult<Held<'_>>;
+    /// Writes the folder's entries (renames, deletes in it) to disk now, so
+    /// they survive a power loss the database commit after them survives
+    /// (review finding 11).
+    fn flush_dir(&self, path: &Path) -> SysResult<()>;
 }
 
 /// A file held by [`Fs::hold`]; dropping it lets go.
@@ -187,6 +191,8 @@ pub trait Registry: std::fmt::Debug {
     /// The names of a key's subkeys and values, as written; the default
     /// value is named "".
     fn list_key(&self, key: &HkcuKey) -> SysResult<KeyNames>;
+    /// Writes HKCU's pending changes to disk now (review finding 11).
+    fn flush(&self) -> SysResult<()>;
 }
 
 /// What [`Registry::list_key`] returns.

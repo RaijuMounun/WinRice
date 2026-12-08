@@ -188,6 +188,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **What goes wrong:** after a power loss, the NTFS metadata log can lose a rename or delete that the database already records as `done` or committed. Nothing is lost: the old content wins. But the next drift check records it as "manual changes" the user never made, and the apply silently disappears from the user's view. The same can happen to the file side of a rollback.
 - **Suggested fix:** before the commit transaction, flush the folders touched (`FlushFileBuffers` on a directory handle opened with backup semantics). Or document this as accepted, and label the resulting drift accordingly.
 
+- **Resolution (fixed 2026-12-08):** new `Fs::flush_dir` (Win32: the folder opened for writing with backup semantics, then `FlushFileBuffers`) and `Registry::flush` (`RegFlushKey(HKEY_CURRENT_USER)`). `commit` and `roll_back` flush the parent folder of every step's resource, and HKCU if a registry step ran, before their database transaction. Errors other than a crash are ignored. Spec 003 section 4 says so. Tests: contract tests on the fake and the real system, `a_commit_flushes_what_it_touched_first`, and the crash tests, which now also crash at each flush. A real power loss is not tested.
+
 ## 12. CLI exit codes after the journal is written
 
 - **Severity:** minor

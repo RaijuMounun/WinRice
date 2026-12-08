@@ -541,3 +541,24 @@ fn a_half_done_undo_replace_leaves_no_backup() {
         "the state before the undo is back"
     );
 }
+
+/// Review finding 11 (2026-12-08): the folders and the registry a commit
+/// touched are flushed before the database records it.
+#[test]
+fn a_commit_flushes_what_it_touched_first() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let start = w.fake.log().len();
+    apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    let log = w.fake.log()[start..].join("\n");
+    for flushed in [
+        r"flush_dir C:\U\ROAMING",
+        r"flush_dir C:\U\ROAMING\YASB",
+        r"flush_dir C:\U\ROAMING\YASB\THEMES",
+        "flush HKCU",
+    ] {
+        assert!(log.contains(flushed), "{flushed} in\n{log}");
+    }
+}
