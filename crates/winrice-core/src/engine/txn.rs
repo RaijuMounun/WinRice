@@ -293,7 +293,8 @@ pub(crate) fn load_steps(conn: &Connection, txn: i64) -> EngineResult<Vec<Journa
     Ok(steps)
 }
 
-/// Undoes transaction `txn`, newest step first, by reading each resource:
+/// Undoes transaction `txn`, newest step first, by reading the resource of
+/// each step that may have run (the done ones and the first todo one):
 /// - at `after`: undone with the step's inverse;
 /// - at `before`: nothing to undo;
 /// - anything else: someone changed it. Their content is kept, never
@@ -312,9 +313,18 @@ pub fn roll_back(
     txn: i64,
 ) -> EngineResult<Rollback> {
     let steps = load_steps(conn, txn)?;
+    // Steps run in order and each is marked done when it finishes, so only
+    // the done ones and the first todo one (perhaps cut off) can have had an
+    // effect. Later ones never touched their resource: a change there is the
+    // user's own and none of this transaction's business (spec 003 §7).
+    let reached = steps
+        .iter()
+        .position(|js| js.status == "todo")
+        .map_or(steps.len(), |i| i + 1);
+    let ran = &steps[..reached];
     // A replace cut in half by a crash keeps the old content only in its
     // backup file, so finish it before any backup is deleted.
-    for js in steps.iter().rev() {
+    for js in ran.iter().rev() {
         match step::repair_half_replace(sys, store, &js.step, txn, js.idx) {
             Ok(_) => {}
             Err(error) if crashed(&error) => return Err(error),
@@ -325,7 +335,7 @@ pub fn roll_back(
     clean_all(conn, sys, txn, &steps)?;
     // Key, current state, tracked, and the state before the transaction.
     let mut kept: Vec<(ResourceKey, ResourceState, bool, ResourceState)> = Vec::new();
-    for js in steps.iter().rev() {
+    for js in ran.iter().rev() {
         match undo(sys, store, &js.step, txn, js.idx) {
             Ok(changed) => {
                 if changed || js.status == "done" {

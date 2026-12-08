@@ -65,6 +65,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
   The failed-apply path (`apply` → `roll_back`) has the same problem, though the window there is short.
 - **Suggested fix:** skip steps after the first `todo` one. The steps whose effect may exist are those with status `done`, plus the first `todo` (status is written after each step, so later ones cannot have run). Only those should be checked, undone or kept.
 
+- **Resolution (fixed 2026-12-08):** `roll_back` now looks only at the steps that may have run: the `done` ones and the first `todo` one. Later steps are neither repaired, undone nor kept; only their temp names are still cleaned, which deletes nothing of the user's. Test: `rollback_ignores_steps_that_never_ran` crashes at every point before the `gone.css` step, then edits `gone.css` (or holds it open) and checks the rollback finishes with no kept-changes point and leaves the edit alone; it failed with the reported symptom before the fix.
+
 ## 3. Resource keys can address WinRice's own state: database, store, lock
 
 - **Severity:** important

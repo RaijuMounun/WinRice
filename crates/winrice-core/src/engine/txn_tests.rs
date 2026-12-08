@@ -424,3 +424,62 @@ fn a_crash_in_a_half_done_replace_is_recoverable() {
         }
     }
 }
+
+/// Review finding 2 (2026-12-08): a step after the one that was cut off
+/// never touched its resource, so whatever is there now is the user's own.
+/// It must not become a "kept change", and a file held open there must not
+/// block the rollback.
+#[test]
+fn rollback_ignores_steps_that_never_ran() {
+    const GONE: &str = r"C:\u\roaming\yasb\gone.css";
+    let gone = k(r"file:{RoamingAppData}\yasb\gone.css");
+    for held in [false, true] {
+        let mut checked = false;
+        for n in 1.. {
+            let w = World::new();
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            let mut conn = db::open_in_memory().expect("db");
+            w.fake.crash_at(n, CrashPoint::AfterEffect);
+            let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            assert!(w.fake.has_crashed(), "crashed before the gone.css step ran");
+            w.fake.restart();
+            let Some(txn) = open_transaction(&conn).expect("query") else {
+                continue;
+            };
+            let steps = load_steps(&conn, txn).expect("steps");
+            let first_todo = steps.iter().position(|s| s.status == "todo");
+            let gone_idx = steps.iter().position(|s| s.step.key == gone);
+            let (Some(first_todo), Some(gone_idx)) = (first_todo, gone_idx) else {
+                continue;
+            };
+            if gone_idx <= first_todo {
+                break; // reached the gone.css step: every case was seen
+            }
+            // The user edits a file this transaction would only have touched
+            // later; or another program holds it open.
+            w.fake.put_file(GONE, b"the user's edit");
+            let hold = held.then(|| w.fake.hold(Path::new(GONE)).expect("hold"));
+
+            let r = roll_back(&mut conn, w.sys(), &store, txn).expect("recover");
+            drop(hold);
+            assert!(
+                matches!(r, Rollback::Done { drift_seq: None }),
+                "call {n}, held {held}: {r:?}"
+            );
+            assert_eq!(active(&conn), None, "call {n}: no kept-changes point");
+            assert_eq!(
+                w.fake.read(Path::new(GONE)).expect("read"),
+                b"the user's edit"
+            );
+            assert_eq!(
+                w.fake
+                    .read(Path::new(r"C:\u\roaming\yasb\config.yaml"))
+                    .expect("read"),
+                b"old config"
+            );
+            checked = true;
+        }
+        assert!(checked, "some crash point fell before the gone.css step");
+    }
+}
