@@ -99,8 +99,13 @@ pub fn run(
     }
     if step.kind == StepKind::WriteFile {
         // Verified: the old content is in the store, the backup isn't needed.
+        // One still held open (a virus scanner) doesn't undo a good write:
+        // it is deleted with the transaction's other temp files, or from
+        // the app ledger at a later start (spec 003 §7, review finding 7).
         let (_, backup) = temp_names(&path_of(sys, &step.key)?, txn, idx, pass);
-        remove_if_present(sys, &backup)?;
+        if let Err(e @ EngineError::Sys(SysError::Crashed)) = remove_if_present(sys, &backup) {
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -211,7 +216,7 @@ fn write_file(
             // The target is gone and its old content sits at the backup
             // name. Put `before` back from the store, so the step fails
             // cleanly instead of leaving the file missing.
-            let restored = restore_before(sys, store, step, &path, txn, idx);
+            let restored = restore_before(sys, store, step, &path, txn, idx, pass);
             remove_if_present(sys, &temp)?;
             restored?;
             Err(SysError::ReplaceIncomplete.into())
@@ -261,15 +266,20 @@ pub fn repair_half_replace(
             Err(e) => Err(e.into()),
         }
     };
-    if !(holds(Pass::Forward, before)? || holds(Pass::Undo, after)?) {
+    let pass = if holds(Pass::Forward, before)? {
+        Pass::Forward
+    } else if holds(Pass::Undo, after)? {
+        Pass::Undo
+    } else {
         return Ok(false);
-    }
-    restore_before(sys, store, step, &path, txn, idx)?;
+    };
+    restore_before(sys, store, step, &path, txn, idx, pass)?;
     Ok(true)
 }
 
 /// Writes `before` back after a half-done replace, through the undo pass's
-/// temp name (cleaned up by name like the others), then drops the backup.
+/// temp name (cleaned up by name like the others), then drops the backup
+/// the replace of `pass` left (review finding 8).
 fn restore_before(
     sys: Sys<'_>,
     store: &BlobStore<'_>,
@@ -277,13 +287,15 @@ fn restore_before(
     path: &Path,
     txn: i64,
     idx: usize,
+    pass: Pass,
 ) -> EngineResult<()> {
     let ResourceState::File { hash, .. } = &step.before else {
         return Ok(());
     };
     let data = store.get(hash)?;
     let (rescue, unused_backup) = temp_names(path, txn, idx, Pass::Undo);
-    let (_, backup) = temp_names(path, txn, idx, Pass::Forward);
+    // The half-done replace of `pass` left the old content here.
+    let (_, backup) = temp_names(path, txn, idx, pass);
     remove_if_present(sys, &rescue)?;
     sys.fs.write_new(&rescue, &data)?;
     // The target is absent, so this is a plain rename.

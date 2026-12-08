@@ -143,6 +143,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **What goes wrong:** after `replace` and the verify succeed, `remove_if_present(backup)?` turns a sharing violation that lasts the 10 s retry budget into a step error. A virus scanner opening the fresh `.old` would do it. `apply` then rolls back a change that was applied correctly. Spec §6 and §7 put leftover temp files in the app ledger instead.
 - **Suggested fix:** on failure, record the backup in the app ledger (as `clean_all` does) and report the step as done.
 
+- **Resolution (fixed 2026-12-08):** a failure to delete the backup after a verified write no longer fails the step; the backup is deleted with the transaction's other temp files after the commit, or goes into the app ledger and is deleted at a later start. Test: `a_held_backup_does_not_undo_a_good_write` (it rolled back before the fix).
+
 ## 8. `restore_before` uses the forward pass's backup name, even during an undo
 
 - **Severity:** minor
@@ -151,6 +153,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **What goes wrong:** in an undo pass, the replace used the `-<idx>u` names, so the old content is at `-<idx>u.old`. `restore_before` passes that path as the "unused" backup and deletes `-<idx>.old` instead. The real backup is left behind (`clean_all` removes it later), and the rescue reuses the undo temp name. The code doesn't match its comment, and the outcome depends on a later cleanup.
 - **Suggested fix:** pass `pass` into `restore_before`, and take the backup to delete from that pass's names.
 
+- **Resolution (fixed 2026-12-08):** `restore_before` takes the pass whose replace stopped halfway and deletes that pass's backup; `repair_half_replace` passes the pass whose backup it matched. Test: `a_half_done_undo_replace_leaves_no_backup` (the undo's `.old` was left before the fix).
+
 ## 9. An unreadable or foreign resource in a "kept changes" point is recorded with the step's `after`
 
 - **Severity:** minor
@@ -158,6 +162,8 @@ Summary: 1 critical, 5 important, 11 minor (the last one groups the test gaps).
 - **Where:** `crates/winrice-core/src/engine/txn.rs:342`
 - **What goes wrong:** when the conflicting resource can't be read (still held open, or a folder now sits where the file was), the drift generation records `js.step.after`, WinRice's content, with `tracked = false`. Restoring that point later writes `after` there, even though it may never have been on disk. "Keep things as they are" uses the last known state (the active generation's, or `before`), as spec §7 says. The two paths disagree.
 - **Suggested fix:** use the active generation's state for the key, else `before`, as `keep_as_is` does.
+
+- **Resolution (fixed 2026-12-08):** an unreadable or foreign resource in a kept-changes point is recorded with the active generation's state for it, else the step's `before`, as "keep things as they are" does. Test: `an_unreadable_kept_change_records_the_last_known_state` (a folder where the file was; it recorded WinRice's content before the fix).
 
 ## 10. If recovery fails with an error, every CLI command fails, including `resolve --keep-as-is`
 

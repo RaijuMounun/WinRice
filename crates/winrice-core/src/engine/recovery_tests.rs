@@ -292,3 +292,39 @@ fn temp_files_held_open_are_removed_at_a_later_start() {
         .expect("count");
     assert_eq!(ledger, 0);
 }
+
+/// Review finding 9 (2026-12-08): a changed resource that can't be read
+/// (here a folder now sits where the file was) is recorded in the
+/// kept-changes point with its last known state, not WinRice's content.
+#[test]
+fn an_unreadable_kept_change_records_the_last_known_state() {
+    let (_, at) = calls_of_apply(r"replace C:\U\ROAMING\YASB\CONFIG.YAML");
+    let (w, mut conn) = crashed_world(at, CrashPoint::AfterEffect);
+    let store = w.store();
+    let config = r"C:\u\roaming\yasb\config.yaml";
+    w.fake.remove_file(Path::new(config)).expect("remove");
+    w.fake.add_dir_all(config);
+
+    let r = recover(&mut conn, w.sys(), &store).expect("recover");
+    assert!(
+        matches!(
+            r,
+            Recovery::RolledBack {
+                drift_seq: Some(_),
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    let entries = txn::active_entries(&conn).expect("entries");
+    let (state, tracked) = &entries[&k(r"file:{RoamingAppData}\yasb\config.yaml")];
+    assert!(!tracked, "not drift-checked until it can be read");
+    assert_eq!(
+        *state,
+        ResourceState::File {
+            hash: crate::engine::hash::Hash::of(b"old config"),
+            size: 10,
+        },
+        "the state before WinRice, its last known one"
+    );
+}

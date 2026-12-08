@@ -334,6 +334,7 @@ pub fn roll_back(
     // Temp files next: a leftover one would keep a folder from being removed.
     clean_all(conn, sys, txn, &steps)?;
     // Key, current state, tracked, and the state before the transaction.
+    let active = active_entries(conn)?;
     let mut kept: Vec<(ResourceKey, ResourceState, bool, ResourceState)> = Vec::new();
     for js in ran.iter().rev() {
         match undo(sys, store, &js.step, txn, js.idx) {
@@ -356,9 +357,16 @@ pub fn roll_back(
                         (o.state, true)
                     }
                     Err(e) if crashed(&e) => return Err(e),
-                    // Foreign or unreadable: recorded, but not drift-checked
-                    // until it can be read (spec 003 §7).
-                    Err(_) => (js.step.after.clone(), false),
+                    // Foreign or unreadable: recorded with its last known
+                    // state, as "keep things as they are" does, and not
+                    // drift-checked until it can be read (spec 003 §7,
+                    // review finding 9).
+                    Err(_) => (
+                        active
+                            .get(&js.step.key)
+                            .map_or_else(|| js.step.before.clone(), |(s, _)| s.clone()),
+                        false,
+                    ),
                 };
                 conn.execute(
                     "UPDATE journal_steps SET reason = ?3 WHERE txn = ?1 AND idx = ?2",

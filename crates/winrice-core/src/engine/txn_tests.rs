@@ -483,3 +483,61 @@ fn rollback_ignores_steps_that_never_ran() {
         assert!(checked, "some crash point fell before the gone.css step");
     }
 }
+
+/// Review finding 7 (2026-12-08): a backup that stays held open after a
+/// verified write doesn't undo the apply; it is left for a later start.
+#[test]
+fn a_held_backup_does_not_undo_a_good_write() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let backup = r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old";
+    // Skips the step's own clean start, when there is no backup yet.
+    w.fake
+        .inject_after(backup, FaultOn::Write, SysError::SharingViolation, 1, None);
+    let outcome =
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    assert!(matches!(outcome, Outcome::Committed { .. }), "{outcome:?}");
+    assert!(w.fake.file(backup).is_some(), "still there");
+    let ledger: i64 = conn
+        .query_row("SELECT count(*) FROM app_ledger", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(ledger, 1, "deleted at a later start");
+}
+
+/// Review finding 8 (2026-12-08): a replace cut in half during an undo is
+/// put right with the undo pass's names; its backup is not left behind.
+#[test]
+fn a_half_done_undo_replace_leaves_no_backup() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    // The forward replace works; the undo's replace stops halfway once.
+    w.fake.inject_after(
+        r"C:\u\roaming\yasb\config.yaml",
+        FaultOn::Write,
+        SysError::ReplaceIncomplete,
+        1,
+        Some(1),
+    );
+    w.fake.inject(
+        &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+        FaultOn::Write,
+        SysError::AccessDenied,
+        Some(1),
+    );
+    let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+    assert!(
+        w.fake
+            .file(r"C:\u\roaming\yasb\.config.yaml.wr-1-2u.old")
+            .is_none(),
+        "the undo's backup is dropped"
+    );
+    assert_eq!(
+        w.fake.read(Path::new(r"C:\u\roaming\yasb\config.yaml")),
+        Ok(b"new config".to_vec()),
+        "the state before the undo is back"
+    );
+}
