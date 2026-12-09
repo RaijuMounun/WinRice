@@ -35,6 +35,13 @@ Project decisions, newest first. Read this first in every new conversation and a
 - **Development rule unchanged:** real system changes never run on the developer's desktop; "Sandbox" in older entries and documents now means the test VM. ADR 0009 and `docs/milestones.md` carry a note.
 - Hyper-V was not installed on the developer PC on 2026-12-08 (no `vmms` service); `vmcompute` is running. The user enabled it that evening and downloaded the Turkish Windows 11 ISO from Microsoft (`software.download.prss.microsoft.com`, checked from the file's download record).
 - **VM setup (2026-12-09):** `tools/vm/New-TestVm.ps1`, run once from an elevated shell. Generation 2 VM `WinRice-Test` with Secure Boot, a virtual TPM, 4 CPUs, 8 GB fixed memory, a 100 GB growing disk and the Default Switch. Standard checkpoints (they keep memory) and no automatic checkpoints. An answer file on a second DVD creates the local administrator `tester` and skips the Microsoft account screens, since current Windows 11 setup no longer offers a local account otherwise. Its password is a generated test value in `tools/vm/out/` (git-ignored). Setup still asks for the disk and edition. The answer-file ISO is built with IMAPI2 (built into Windows), checked by mounting it.
+- **First try failed (2026-12-09):**
+  - Windows Setup of build 26300 ignored the answer file on the second DVD. It was never copied to `C:\Windows\Panther`, and the account screen asked for a Microsoft account.
+  - Workaround for that VM: on the account screen, press Shift+F10, then run `sysprep /oobe /reboot /unattend:<dvd>:\autounattend.xml`.
+  - The script was changed on 2026-12-10 to skip Windows Setup, which is the usual way lab VMs are built:
+    - It applies the Windows 11 Pro image from the ISO straight to a GPT virtual disk (`Expand-WindowsImage`, `bcdboot`).
+    - It puts the answer file at `Windows\Panther\unattend.xml`, which Windows reads at first start.
+  - Not run yet: the disk and Hyper-V steps need elevation. The answer-file part and the script's syntax were checked.
 
 ## 2026-12-08: Folders and keys with foreign content are kept (user decision)
 - **The user decided (option A of two):** a folder or registry key WinRice would remove (for example `%APPDATA%\yasb`, which WinRice created) but which now holds things WinRice doesn't manage, such as YASB's logs, is kept and reported in the plan with what is in it. Everything else still goes back. Rejected: refusing the whole restore until the user clears the folder.
