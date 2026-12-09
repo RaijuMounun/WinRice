@@ -42,3 +42,6 @@ vite.config.ts.timestamp-*
 
 # Sandbox harness output
 /tools/sandbox/results/
+
+# Test VM answer file, ISO and the generated test password
+tools/vm/out/
