@@ -23,6 +23,23 @@ Project decisions, newest first. Read this first in every new conversation and a
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-10: M0 spike 3 answered (YASB MSI)
+- The user approved downloading `yasb-2.0.8-x64.msi` and `yasb-2.0.9-x64.msi` into the test VM. Both matched GitHub's SHA-256 digests. Findings: `docs/research/2026-12-04-m0-spikes.md` §3.
+- **It confirms ADR 0004's MSI path:**
+  - per-machine install;
+  - stable UpgradeCode, with a new ProductCode per version;
+  - silent install, upgrade and uninstall exit 0 with no reboot;
+  - no autostart, service, task or HKCU change from the MSI;
+  - a clean uninstall of everything the MSI added.
+- **Changes it calls for. These are proposals, applied when ADR 0004 and spec 005 are revised, with the user's approval:**
+  1. **Downgrade guard.** An older YASB MSI run over a newer one silently downgrades (exit 0). WinRice reads the installed version from the Uninstall key, by UpgradeCode, before every `msiexec` call. It runs a downgrade only as the planned switch of ADR 0004 §3, never by accident.
+  2. **Uninstall by ProductCode.** `msiexec /x {ProductCode}`, with the code looked up under the Uninstall key, since it differs per version. The registered `UninstallString` opens a dialog.
+  3. **Residue contract (spec 001 §8) gains rows:**
+     - Machine PATH entry `C:\Program Files\YASB\`: added and removed by the MSI.
+     - Windows' own HKCU bookkeeping after an install: `RestartManager`, `UFH\SHC`, `CloudStore` app inventory. Kept by Windows. WinRice never deletes it, and the residue test allowlists it for the "WinRice installed YASB" scenario.
+  4. **A new terminal sees YASB on PATH; an already running WinRice doesn't.** The tool adapter calls `yasb.exe` and `yasbc.exe` by full path from the Uninstall key or the Program Files folder, not through PATH.
+- **Still open for spike 3's second part:** YASB running during an upgrade or uninstall (Restart Manager, files in use), YASB's first-run files, and a non-elevated install. These fold into spike 4 (UAC) and the M3 tool-adapter work.
+
 ## 2026-12-08: Hyper-V test VM replaces Windows Sandbox (user decision)
 - **The user decided:** real-system tests (ADR 0009 level 7, the M0 spikes, M1's done condition and every later "in Sandbox" check in `docs/milestones.md`) run in a Hyper-V VM with a clean Windows 11 install, not in Windows Sandbox. Rejected: keep trying to repair the Sandbox.
 - **Why:** the Sandbox on the developer PC can't be repaired with the standard steps. It fails to start with 0x80070490. Turning the feature off failed at boot and Windows rolled it back (CBS: `containerai.dll`, Container Installer, 0x80070002 file not found). Its base image folder (`C:\ProgramData\Microsoft\Windows\Containers\BaseImages`) is empty. `DISM /RestoreHealth` and `sfc /scannow` found nothing to repair. The Sandbox builds its image from the host's own Windows files, and this Windows was installed and debloated with WinUtil's MicroWin, which likely removed something it needs. That is not proven: the Sandbox did work on 2026-12-04, and the container folders (`Layers`, `ContainerStorages`, `Dumps`) were last changed on 2026-12-06 around 14:30-14:45, with no Windows update in between (the last one is from 2026-11-16).
