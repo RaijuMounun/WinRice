@@ -48,6 +48,14 @@ Project decisions, newest first. Read this first in every new conversation and a
   - Claude can run commands inside the VM with PowerShell Direct (`Invoke-Command -VMName WinRice-Test`, `tester` credentials from `tools/vm/out/`). Checked: the VM has PowerShell 5.1, winget and internet access (github.com:443).
   - Unlike the Sandbox, the VM has winget (compare review finding I20), so the winget path can be tested there too.
   - The Guest Service Interface integration (needed for `Copy-VMFile`) is off. Files go in with `Copy-Item -ToSession` over PowerShell Direct instead.
+- **Harness in the VM (2026-12-10):**
+  - `tools/vm/Invoke-VmScenario.ps1` replaces `Start-Sandbox.ps1`. It restores a checkpoint, copies `tools/sandbox` into the VM, runs `Run-Scenario.ps1` over PowerShell Direct, and copies the results back to `tools/sandbox/results/<scenario>-<time>/`. No clicks are needed.
+  - **First no-op run, from `clean`: 214 differences.**
+    - 63 were a harness bug. The snapshot took file sizes from the folder listing, which NTFS updates late for files a program holds open, so the same content showed two sizes. `Snapshot.ps1` now reads the size from the opened file.
+    - The rest was first-logon work: Store updates of Paint and App Installer, a new Xbox TCUI package, caches, Edge and OneDrive.
+  - **`tools/vm/Prepare-TestVm.ps1`** builds a quieter checkpoint, `ready`, from `clean`. It turns off automatic Store and Windows updates (HKLM policies, which WinRice never touches and the tests don't diff) and leaves the VM idle for 15 minutes before taking the checkpoint. Scenarios start from `ready`.
+  - **Second no-op run, from `ready`: 6 differences.** Edge rewrote `BrowserMetrics-*.pma` and OneDrive appended to its logs. Both are allowlisted with narrow patterns in `allowlist-windows.txt`.
+  - **Third no-op run, from `ready`: clean.** 0 unexpected differences and 6 allowed, the same six as the second run. This is the new no-op baseline, and it unblocks spikes 3 (YASB MSI; the download needs the user's go-ahead) and 4 (UAC), as well as M1's done condition.
 
 ## 2026-12-08: Folders and keys with foreign content are kept (user decision)
 - **The user decided (option A of two):** a folder or registry key WinRice would remove (for example `%APPDATA%\yasb`, which WinRice created) but which now holds things WinRice doesn't manage, such as YASB's logs, is kept and reported in the plan with what is in it. Everything else still goes back. Rejected: refusing the whole restore until the user clears the folder.

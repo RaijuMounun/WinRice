@@ -6,3 +6,9 @@
 # (seen as ntuser.dat.LOG2 in the no-op run of 2026-12-04). Registry changes themselves
 # are still diffed value by value, so this hides nothing WinRice does.
 ^F	C:\\Users\\[^\\]+\\ntuser\.dat\.LOG[12]
+
+# Test VM (Hyper-V, 2026-12-10), after Prepare-TestVm.ps1 and a 120 s settle. Seen in the
+# no-op run of 2026-12-10: Edge rewrites its metrics file and OneDrive appends to its logs while
+# idle. WinRice never writes under Edge's User Data or OneDrive's logs folder.
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\Edge\\User Data\\BrowserMetrics\\BrowserMetrics-[0-9A-F-]+\.pma	
+^[FD]	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\OneDrive\\logs\\

@@ -26,16 +26,20 @@ $rows = [System.Collections.Generic.List[string]]::new()
 # Hash with full sharing, so files other programs hold open for writing are still read.
 # Files opened exclusively (the registry hive and its logs) can't be read by anyone; their
 # last write time stands in for the content, so a change still shows up.
-function Get-ContentHash([System.IO.FileInfo]$file) {
+# Returns "size<TAB>hash". The size comes from the open file, not from the folder listing:
+# NTFS updates a folder entry's size lazily while a program holds the file open, so the
+# listing can say 0 bytes for a file that has content (seen in the test VM, 2026-12-10).
+function Get-SizeAndHash([System.IO.FileInfo]$file) {
     try {
         $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
         $stream = [System.IO.File]::Open($file.FullName, 'Open', 'Read', $share)
         try {
             $sha = [System.Security.Cryptography.SHA256]::Create()
-            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+            $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+            return "$($stream.Length)`t$hash"
         } finally { $stream.Dispose() }
     } catch {
-        return "LOCKED:$($file.LastWriteTimeUtc.ToString('o'))"
+        return "$($file.Length)`tLOCKED:$($file.LastWriteTimeUtc.ToString('o'))"
     }
 }
 
@@ -68,7 +72,7 @@ while ($folders.Count -gt 0) {
             $rows.Add("D`t$($item.FullName)")
             $folders.Push($item.FullName)
         } else {
-            $rows.Add("F`t$($item.FullName)`t$($item.Length)`t$(Get-ContentHash $item)")
+            $rows.Add("F`t$($item.FullName)`t$(Get-SizeAndHash $item)")
         }
     }
 }

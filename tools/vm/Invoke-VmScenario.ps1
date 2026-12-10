@@ -1,0 +1,68 @@
+<#
+.SYNOPSIS
+Runs a harness scenario (tools\sandbox\scenarios) in the WinRice test VM and brings the results back.
+
+.DESCRIPTION
+Runs on the host, by a member of Hyper-V Administrators; no elevation needed. It:
+  1. restores the VM to its checkpoint (default `ready`, made by Prepare-TestVm.ps1) and starts it;
+  2. waits until PowerShell Direct answers as `tester` (password from tools\vm\out\tester-password.txt);
+  3. copies tools\sandbox (without results) to C:\harness in the VM;
+  4. runs Run-Scenario.ps1 there: settle, snapshot, scenario, snapshot, diff;
+  5. copies C:\results back to tools\sandbox\results\<scenario>-<time>\ and prints the residue.
+The VM is left running in the state the scenario left it; the next run restores the checkpoint.
+#>
+[CmdletBinding()]
+param(
+    [string] $Scenario = 'noop',
+    [string] $Name = 'WinRice-Test',
+    [string] $Checkpoint = 'ready',
+    [int] $SettleSeconds = 120
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$harness = Join-Path (Split-Path $PSScriptRoot) 'sandbox'
+if (-not (Test-Path (Join-Path $harness "scenarios\$Scenario.ps1"))) { throw "No scenario '$Scenario' in $harness\scenarios." }
+$pwFile = Join-Path $PSScriptRoot 'out\tester-password.txt'
+$pw = ConvertTo-SecureString (Get-Content $pwFile -Raw).Trim() -AsPlainText -Force
+$cred = [pscredential]::new('tester', $pw)
+
+Write-Host "Restoring '$Checkpoint'..."
+Restore-VMSnapshot -VMName $Name -Name $Checkpoint -Confirm:$false
+if ((Get-VM -Name $Name).State -ne 'Running') { Start-VM -Name $Name }
+
+$session = $null
+$deadline = (Get-Date).AddMinutes(5)
+while (-not $session) {
+    try { $session = New-PSSession -VMName $Name -Credential $cred -ErrorAction Stop }
+    catch {
+        if ((Get-Date) -gt $deadline) { throw "PowerShell Direct didn't answer within 5 minutes: $_" }
+        Start-Sleep -Seconds 5
+    }
+}
+try {
+    Invoke-Command -Session $session -ScriptBlock {
+        Remove-Item C:\harness, C:\results -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory C:\harness | Out-Null
+    }
+    Get-ChildItem $harness -Exclude results | Copy-Item -Destination C:\harness -ToSession $session -Recurse
+
+    Write-Host "Running '$Scenario' (settle $SettleSeconds s, then snapshots)..."
+    Invoke-Command -Session $session -ScriptBlock {
+        param($Scenario, $SettleSeconds)
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+        & C:\harness\Run-Scenario.ps1 -Scenario $Scenario -SettleSeconds $SettleSeconds
+    } -ArgumentList $Scenario, $SettleSeconds
+
+    $dest = Join-Path $harness ("results\{0}-{1:yyyyMMdd-HHmmss}" -f $Scenario, (Get-Date))
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    Copy-Item -Path 'C:\results\*' -Destination $dest -FromSession $session -Recurse
+}
+finally {
+    Remove-PSSession $session
+}
+
+Write-Host "Results: $dest"
+Get-Content (Join-Path $dest 'done.txt')
+$residue = Join-Path $dest 'residue.txt'
+if (Test-Path $residue) { Get-Content $residue }
