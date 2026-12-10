@@ -31,7 +31,7 @@ Project decisions, newest first. Read this first in every new conversation and a
   - silent install, upgrade and uninstall exit 0 with no reboot;
   - no autostart, service, task or HKCU change from the MSI;
   - a clean uninstall of everything the MSI added.
-- **Changes it calls for. These are proposals, applied when ADR 0004 and spec 005 are revised, with the user's approval:**
+- **Changes it calls for. The user approved all four on 2026-12-10, and they are applied: ADR 0004 §2, §3, §6 and its consequences, and spec 001 §8.** Changes 1 and 2 were refined while reviewing them: the downgrade stays an explicit uninstall plus install, and the ProductCode is found through the UpgradeCode. The PATH row of change 3 was already in spec 001 §8.
   1. **Downgrade guard.** An older YASB MSI run over a newer one silently downgrades (exit 0). WinRice reads the installed version from the Uninstall key, by UpgradeCode, before every `msiexec` call. It runs a downgrade only as the planned switch of ADR 0004 §3, never by accident.
   2. **Uninstall by ProductCode.** `msiexec /x {ProductCode}`, with the code looked up under the Uninstall key, since it differs per version. The registered `UninstallString` opens a dialog.
   3. **Residue contract (spec 001 §8) gains rows:**

@@ -176,6 +176,7 @@ Shown only when L4 found commands. Progressive disclosure (decisions: consent wo
 | `yasb.log*`, `dumps\` in the config folder; `%LOCALAPPDATA%\YASB\` | YASB at runtime | when WinRice uninstalls a YASB it installed; never for the user's own YASB |
 | The YASB config folder itself | WinRice, if it did not exist before | when WinRice uninstalls a YASB it installed and only the files above are left |
 | `C:\Program Files\YASB`, the MSI's HKLM keys, PATH entry and shortcut | the YASB MSI | `msiexec` uninstall of a YASB WinRice installed |
+| HKCU `Software\Microsoft\RestartManager` (empty key), `…\CurrentVersion\UFH\SHC` values naming `YASB.lnk`, `CloudStore` app inventory (`windows.data.apps.unpackagedproducts`) | Windows, when any program is installed (spike 3, 2026-12-10) | never: Windows' own bookkeeping. WinRice doesn't touch it; the residue test allows it in the "WinRice installed YASB" scenario |
 | `.env` in the config folder | never written by WinRice | never touched |
 
 ## 9. Versioning of the format
