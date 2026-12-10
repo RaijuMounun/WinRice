@@ -42,6 +42,12 @@ Project decisions, newest first. Read this first in every new conversation and a
     - It applies the Windows 11 Pro image from the ISO straight to a GPT virtual disk (`Expand-WindowsImage`, `bcdboot`).
     - It puts the answer file at `Windows\Panther\unattend.xml`, which Windows reads at first start.
   - Not run yet: the disk and Hyper-V steps need elevation. The answer-file part and the script's syntax were checked.
+- **VM ready (2026-12-10):**
+  - `WinRice-Test` runs Windows 11 Pro 26300.10248 (Turkish), signed in as `tester`. A Standard checkpoint named `clean` was taken at the first desktop.
+  - The user added their account to Hyper-V Administrators (SID `S-1-5-32-578`; the group name is localized, "Hyper-V Yöneticileri" on Turkish Windows). Claude's non-elevated shell can now manage the VM: checkpoints, start and stop.
+  - Claude can run commands inside the VM with PowerShell Direct (`Invoke-Command -VMName WinRice-Test`, `tester` credentials from `tools/vm/out/`). Checked: the VM has PowerShell 5.1, winget and internet access (github.com:443).
+  - Unlike the Sandbox, the VM has winget (compare review finding I20), so the winget path can be tested there too.
+  - The Guest Service Interface integration (needed for `Copy-VMFile`) is off. Files go in with `Copy-Item -ToSession` over PowerShell Direct instead.
 
 ## 2026-12-08: Folders and keys with foreign content are kept (user decision)
 - **The user decided (option A of two):** a folder or registry key WinRice would remove (for example `%APPDATA%\yasb`, which WinRice created) but which now holds things WinRice doesn't manage, such as YASB's logs, is kept and reported in the plan with what is in it. Everything else still goes back. Rejected: refusing the whole restore until the user clears the folder.
