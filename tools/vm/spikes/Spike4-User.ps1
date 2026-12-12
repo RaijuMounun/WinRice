@@ -57,11 +57,13 @@ $fakeProc = Start-Process $fake -ArgumentList '-n', '3600', '127.0.0.1' -WindowS
 Log "marker config at $config; fake yasb.exe pid=$($fakeProc.Id)"
 
 Write-Host ''
-Write-Host 'STEP A: Windows will ask for an administrator. Enter tester and its password.' -ForegroundColor Yellow
+Write-Host 'STEP A: Windows will ask for an administrator. Enter tester and its password, then click Yes (Evet).' -ForegroundColor Yellow
+$null = Read-Host 'Press Enter to start step A'
 Request-Elevation 'A'
 
 Write-Host ''
-Write-Host 'STEP B: Windows will ask again. Click No this time.' -ForegroundColor Yellow
+Write-Host 'STEP B: Windows will ask again. Type nothing; click No (Hayir) this time.' -ForegroundColor Yellow
+$null = Read-Host 'Press Enter to start step B'
 Request-Elevation 'B'
 
 # Step C: the real YASB, started by this user, running while an administrator uninstalls it.
@@ -76,7 +78,8 @@ if (Test-Path $yasb) {
     Log "first-run files in .config\yasb: $((Get-ChildItem $config -Recurse -Force -ErrorAction SilentlyContinue).FullName -join '; ')"
     Log "first-run files in LOCALAPPDATA\YASB: $((Get-ChildItem "$env:LOCALAPPDATA\YASB" -Recurse -Force -ErrorAction SilentlyContinue).FullName -join '; ')"
     Write-Host ''
-    Write-Host 'STEP C: leave YASB open. Windows will ask again: enter tester and its password.' -ForegroundColor Yellow
+    Write-Host 'STEP C: leave YASB open. Windows will ask again: enter tester and its password, then click Yes (Evet).' -ForegroundColor Yellow
+    $null = Read-Host 'Press Enter to start step C'
     Request-Elevation 'C'
     Start-Sleep -Seconds 5
     Log "yasb after uninstall: $((Get-YasbProcesses) -join '; ')"
