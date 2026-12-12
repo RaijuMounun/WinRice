@@ -37,6 +37,12 @@ function Get-YasbProcesses {
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
+# The spike is about a standard user who has to ask an administrator; an elevated
+# shell or an administrator account skips every prompt and tests nothing.
+if ($admin -or $env:USERNAME -ne 'stduser') {
+    Write-Host "Run this as stduser in a normal (not administrator) PowerShell. Now: $env:USERNAME, admin=$admin" -ForegroundColor Red
+    exit 1
+}
 Log "user=$(whoami) admin=$admin session=$((Get-Process -Id $PID).SessionId) profile=$env:USERPROFILE"
 
 # For step A: a YASB config in this profile and a process named yasb.exe in this session, so
