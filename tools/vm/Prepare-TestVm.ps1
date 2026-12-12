@@ -52,4 +52,5 @@ while (-not (Get-VMSnapshot -VMName $Name -Name 'ready' -ErrorAction SilentlyCon
     if ((Get-Date) -gt $deadline) { throw "Checkpoint 'ready' didn't appear." }
     Start-Sleep 2
 }
-Write-Host "Checkpoint 'ready' taken."
+Stop-VM -Name $Name -TurnOff -Force   # the VM only runs while we use it
+Write-Host "Checkpoint 'ready' taken; VM turned off."

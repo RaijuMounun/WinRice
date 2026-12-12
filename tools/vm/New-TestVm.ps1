@@ -159,7 +159,7 @@ finally {
 $vm = New-VM -Name $Name -Generation 2 -MemoryStartupBytes $MemoryBytes -Path $VmRoot -VHDPath $vhd -SwitchName $Switch
 # Standard checkpoints keep memory too, so going back lands on a running desktop.
 Set-VM -VM $vm -ProcessorCount $Cpus -StaticMemory -CheckpointType Standard `
-    -AutomaticCheckpointsEnabled $false -AutomaticStopAction ShutDown
+    -AutomaticCheckpointsEnabled $false -AutomaticStopAction ShutDown -AutomaticStartAction Nothing
 Set-VMKeyProtector -VM $vm -NewLocalKeyProtector
 Enable-VMTPM -VM $vm
 Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows `

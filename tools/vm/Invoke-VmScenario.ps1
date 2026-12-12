@@ -9,7 +9,7 @@ Runs on the host, by a member of Hyper-V Administrators; no elevation needed. It
   3. copies tools\sandbox (without results) to C:\harness in the VM;
   4. runs Run-Scenario.ps1 there: settle, snapshot, scenario, snapshot, diff;
   5. copies C:\results back to tools\sandbox\results\<scenario>-<time>\ and prints the residue.
-The VM is left running in the state the scenario left it; the next run restores the checkpoint.
+The VM is turned off at the end (it only runs while a scenario runs); the next run restores the checkpoint.
 #>
 [CmdletBinding()]
 param(
@@ -60,6 +60,9 @@ try {
 }
 finally {
     Remove-PSSession $session
+    # The VM only runs while we use it (user, 2026-12-12). Turning it off loses nothing:
+    # every run starts by restoring the checkpoint.
+    Stop-VM -Name $Name -TurnOff -Force
 }
 
 Write-Host "Results: $dest"
