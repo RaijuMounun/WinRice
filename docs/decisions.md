@@ -27,7 +27,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 - Run in the test VM with a standard account `stduser` and the administrator `tester`. Findings: `docs/research/2026-12-04-m0-spikes.md` §4.
 - **It confirms ADR 0004 §4:** the elevated process runs as the administrator whose credentials were typed, in the user's session; it can read the requesting user's profile, loaded hive (`YASB_CONFIG_HOME`) and processes; a declined prompt gives "canceled by the user" (`ERROR_CANCELLED`) and nothing runs. YASB's first-run files match spec 001 §8.
 - **New fact:** a quiet MSI uninstall while YASB runs exits 0 and Restart Manager closes YASB without asking and doesn't restart it.
-- **Changes proposed, waiting for the user's approval (not applied):**
+- **Changes it calls for. The user approved all four on 2026-12-13, and they are applied to ADR 0004 §4 and its consequences:**
   1. ADR 0004 §4, first check: keep "no `yasb.exe` in any session", but correct the reason: the MSI is not blocked, it silently closes the running YASB, including another signed-in user's.
   2. ADR 0004 §4: before starting the elevated step, WinRice stops the user's own YASB as a tracked operation and starts it again afterwards (otherwise the first check always stops the plan when the user's YASB runs).
   3. ADR 0004 §4, standard users: the elevated process takes the requesting user's profile, SID and config folder from the request file and `HKU\<SID>`, never from its own environment or HKCU (they are the administrator's). Its test asserts error 1223 on a declined prompt.
