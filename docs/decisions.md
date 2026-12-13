@@ -4,7 +4,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## Where things stand (updated 2026-12-04)
 
-- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; Windows Sandbox enabled and the no-op baseline is clean; the YASB MSI and standard-user UAC spikes are next in the Sandbox, Mica with the running app. Each feature still gets an approved spec before code.
+- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; the Hyper-V test VM replaced the Sandbox and its no-op baseline is clean; spikes 3 (YASB MSI) and 4 (standard-user UAC) answered (2026-12-10, 2026-12-13); Mica with the running app is left. Each feature still gets an approved spec before code.
 - **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (approved). Index: `docs/adr/README.md`.
 - **Review:** the pre-production review (`docs/reviews/2026-12-04-preproduction-review.md`) was applied to all documents; finding-by-finding resolution in `docs/reviews/2026-12-04-review-resolution.md`.
 - **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
@@ -22,6 +22,17 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **Test VM instead of Windows Sandbox (raised 2026-12-07; changed 2026-12-08).** The Sandbox is broken on the developer PC and is replaced by a Hyper-V VM (entry "Hyper-V test VM replaces Windows Sandbox"). Next: the user enables Hyper-V and downloads a Windows 11 ISO from Microsoft; then the VM is set up with a clean checkpoint. It blocks the same three things the Sandbox did: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty diff).
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-13: M0 spike 4 answered (UAC for a standard user)
+- Run in the test VM with a standard account `stduser` and the administrator `tester`. Findings: `docs/research/2026-12-04-m0-spikes.md` §4.
+- **It confirms ADR 0004 §4:** the elevated process runs as the administrator whose credentials were typed, in the user's session; it can read the requesting user's profile, loaded hive (`YASB_CONFIG_HOME`) and processes; a declined prompt gives "canceled by the user" (`ERROR_CANCELLED`) and nothing runs. YASB's first-run files match spec 001 §8.
+- **New fact:** a quiet MSI uninstall while YASB runs exits 0 and Restart Manager closes YASB without asking and doesn't restart it.
+- **Changes proposed, waiting for the user's approval (not applied):**
+  1. ADR 0004 §4, first check: keep "no `yasb.exe` in any session", but correct the reason: the MSI is not blocked, it silently closes the running YASB, including another signed-in user's.
+  2. ADR 0004 §4: before starting the elevated step, WinRice stops the user's own YASB as a tracked operation and starts it again afterwards (otherwise the first check always stops the plan when the user's YASB runs).
+  3. ADR 0004 §4, standard users: the elevated process takes the requesting user's profile, SID and config folder from the request file and `HKU\<SID>`, never from its own environment or HKCU (they are the administrator's). Its test asserts error 1223 on a declined prompt.
+  4. ADR 0004 consequences: "not yet covered" shrinks to a per-user install and a second signed-in user.
+- Test passwords for the live VM state were simplified for typing (`tools/vm/out/spike4-passwords.txt`); checkpoints keep the old ones.
 
 ## 2026-12-10: M0 spike 3 answered (YASB MSI)
 - The user approved downloading `yasb-2.0.8-x64.msi` and `yasb-2.0.9-x64.msi` into the test VM. Both matched GitHub's SHA-256 digests. Findings: `docs/research/2026-12-04-m0-spikes.md` §3.
