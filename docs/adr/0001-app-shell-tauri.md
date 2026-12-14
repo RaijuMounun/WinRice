@@ -15,7 +15,7 @@ WinRice is opened, used and closed; it has no background process (vision). Its c
 ## Decision
 Tauri 2. The Rust side owns every system change; the WebView side only renders and sends typed requests.
 
-Why it wins on the first criterion: the web platform has the richest tools for a beautiful UI (CSS layout and animation, mature component libraries, design prototypes that are already HTML/CSS). WinUI 3 looks most "native Windows"; Tauri windows are expected to reach a similar feel with Mica/Acrylic backdrops (not yet verified; checked in the first UI prototype). Rust-native GUIs would need far more work for the same visual result.
+Why it wins on the first criterion: the web platform has the richest tools for a beautiful UI (CSS layout and animation, mature component libraries, design prototypes that are already HTML/CSS). WinUI 3 looks most "native Windows"; Tauri windows are expected to reach a similar feel with Mica/Acrylic backdrops (verified 2026-12-14, M0 spike 2: Mica, Mica Alt and Acrylic work and switch at runtime with no lag). Rust-native GUIs would need far more work for the same visual result.
 
 ## Consequences
 - Memory while open is Chromium-class. Acceptable because the app is closed after use; it never runs during gaming. The installer and memory numbers found are blog-tier, so a release build is measured locally before implementation goes far (budget in ADR 0006).
@@ -25,6 +25,7 @@ Why it wins on the first criterion: the web platform has the richest tools for a
   - `--elevated-tool-step <request file>`: started through UAC for the tool step (ADR 0004 §4). It does only that step and exits.
   - `--uninstall-cleanup`: started by the uninstaller hook (ADR 0008 §6). Any question it asks is a native Windows dialog.
   Both accept a fixed, strictly parsed argument set and refuse anything else.
+- **Backdrop (added 2026-12-14, M0 spike 2).** The window is transparent and Mica is the default backdrop (spec 002). The page background is transparent only while a backdrop effect is applied; when none is (Windows 10, or `set_effects` fails), the page paints a solid theme colour, because a transparent window with no effect shows the desktop straight through. Windows itself draws a solid colour for inactive windows and when the user turns transparency effects off.
 - Frontend framework is a separate decision (ADR 0002).
 
 ## Revisit when

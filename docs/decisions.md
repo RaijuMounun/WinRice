@@ -26,7 +26,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 ## 2026-12-14: M0 spike 2 answered (Mica / Acrylic in Tauri 2)
 - Checked by the user on the developer PC. Findings: `docs/research/2026-12-04-m0-spikes.md` §2. Throwaway code: `tools/spikes/mica/`.
 - **It confirms ADR 0001's expectation:** Mica, Mica Alt (Tabbed) and Acrylic all work in a Tauri 2 window, switch at runtime, and drag and resize without lag; inactive windows and "transparency effects off" fall back to a solid colour drawn by Windows.
-- **Changes proposed, waiting for the user's approval (not applied):**
+- **The user approved changes 1 and 2 on 2026-12-14; they are applied to ADR 0001 (Decision and Consequences). Item 3 stays open for the UI prototype.**
   1. ADR 0001: replace "not yet verified; checked in the first UI prototype" with "verified 2026-12-14 (M0 spike 2)".
   2. ADR 0001 (or spec 002's visual rules): the page background is transparent only while a backdrop effect is applied; otherwise (Windows 10, the call fails) it is a solid theme colour. Default backdrop: Mica, as spec 002 says.
   3. Open question for the UI prototype (no decision now): native title bar (simple, but drawn in the accent colour above the Mica area) or a custom title bar that blends with Mica (needs `decorations: false` and window permissions, ADR 0007).
