@@ -45,3 +45,4 @@ vite.config.ts.timestamp-*
 
 # Test VM answer file, ISO and the generated test password
 tools/vm/out/
+tools/sandbox/bin/

@@ -1,0 +1,6 @@
+# Link the C runtime statically on Windows, so every binary runs on a clean Windows without
+# the Visual C++ Redistributable (VCRUNTIME140.dll). The Tauri app already does this through
+# tauri-build (`staticVCRuntime`, default on); this covers the CLI and tests too. Found when
+# the CLI failed to start in the test VM with STATUS_DLL_NOT_FOUND (2026-12-14).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

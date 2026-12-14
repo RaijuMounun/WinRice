@@ -12,3 +12,19 @@
 # idle. WinRice never writes under Edge's User Data or OneDrive's logs folder.
 ^F	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\Edge\\User Data\\BrowserMetrics\\BrowserMetrics-[0-9A-F-]+\.pma	
 ^[FD]	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\OneDrive\\logs\\
+
+# Test VM, M1 CLI run of 2026-12-14 (the VM clock had jumped four days since the `ready`
+# checkpoint, so Windows' timed jobs ran during the scenario): the OneDrive standalone
+# updater and its list-sync databases, the certificate URL cache, the WinINet web cache
+# checkpoint file, and temp files of Windows Error Reporting (wct*.tmp) and of a
+# session file (.ses). WinRice never writes in these folders.
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\OneDrive\\(ListSync\\Common\\settings|setup\\logs|StandaloneUpdater)\\
+^F	C:\\Users\\[^\\]+\\AppData\\LocalLow\\Microsoft\\CryptnetUrlCache\\
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\Windows\\WebCache\\V01\.chk	
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Temp\\(\.ses|wct[0-9A-F]{4}\.tmp)	
+# Second M1 run, same day: the web account token cache, the Entra/AAD broker's settings
+# hive, an Edge update download through BITS, and the Store's last auto-update time.
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\TokenBroker\\Cache\\
+^F	C:\\Users\\[^\\]+\\AppData\\Local\\Packages\\Microsoft\.AAD\.BrokerPlugin_cw5n1h2txyewy\\Settings\\
+^[FD]	C:\\Users\\[^\\]+\\AppData\\Local\\Temp\\msedge[^\\]*_BITS_
+^V	HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\InstallService\\State	AutoUpdateLastSuccessTime	

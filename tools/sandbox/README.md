@@ -16,7 +16,9 @@ Since 2026-12-10 it runs in the Hyper-V test VM (`tools/vm/`), because Windows S
 
 ## The pieces
 
-- `Run-Scenario.ps1 -Scenario <name>` runs inside the VM; scenarios live in `scenarios/`. Results go to `C:\results`.
+- `Run-Scenario.ps1 -Scenario <name>` runs inside the VM; scenarios live in `scenarios/`. Results go to `C:\results`. An optional `scenarios\<name>.setup.ps1` runs first, before the settle and the first snapshot: it creates what exists before WinRice (the user's files), so that is part of the baseline.
+- Scenarios that run the CLI expect `bin\winrice.exe` (git-ignored): `cargo build --release -p winrice-cli`, then copy `target\release\winrice.exe` there. `m1-cli` is M1's done condition (plan, apply, checks, rollback to "as before WinRice", checks, state folder removed).
+- The `ready` checkpoint's clock is behind, so after a restore Windows catches up on timed jobs (updaters, token caches) during the run. That noise is allowlisted path by path; if a new kind shows up, confirm it is Windows' own before adding it, or refresh the checkpoint with `Prepare-TestVm.ps1`.
 - `Run-Scenario.ps1` waits `-SettleSeconds` (default 120) before the first snapshot. Logon and the restore of a checkpoint keep changing the profile for a while, and waiting is safer than allowlisting that noise.
 - `Snapshot.ps1` records:
   - folders, and folders it could not list;
