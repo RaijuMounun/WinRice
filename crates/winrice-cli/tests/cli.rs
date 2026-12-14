@@ -70,6 +70,8 @@ impl Env {
         (out, json)
     }
 
+    // Only the crash test uses it; without the feature it would fail `-D warnings`.
+    #[cfg(feature = "crash-test")]
     fn reg_key_exists(&self) -> bool {
         Command::new("reg")
             .args([
