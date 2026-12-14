@@ -1,0 +1,100 @@
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index c2bca49..b5323d2 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -5,6 +5,20 @@ fn app_version() -> &'static str {
+     winrice_core::VERSION
+ }
+ 
++// SPIKE 2 (throwaway, never committed): switch the window backdrop at runtime.
++#[tauri::command]
++fn spike_set_effect(window: tauri::WebviewWindow, name: String) -> Result<(), String> {
++    use tauri::window::{Effect, EffectsBuilder};
++    let effect = match name.as_str() {
++        "mica" => Some(Effect::Mica),
++        "tabbed" => Some(Effect::Tabbed),
++        "acrylic" => Some(Effect::Acrylic),
++        _ => None,
++    };
++    let config = effect.map(|e| EffectsBuilder::new().effect(e).build());
++    window.set_effects(config).map_err(|e| e.to_string())
++}
++
+ /// Starts the desktop app.
+ ///
+ /// # Panics
+@@ -12,7 +26,7 @@ fn app_version() -> &'static str {
+ #[allow(clippy::expect_used)]
+ pub fn run() {
+     tauri::Builder::default()
+-        .invoke_handler(tauri::generate_handler![app_version])
++        .invoke_handler(tauri::generate_handler![app_version, spike_set_effect])
+         .run(tauri::generate_context!())
+         .expect("error while running the WinRice app");
+ }
+diff --git a/src/routes/+page.svelte b/src/routes/+page.svelte
+index d7cbcba..afcf15a 100644
+--- a/src/routes/+page.svelte
++++ b/src/routes/+page.svelte
+@@ -1,15 +1,56 @@
+ <script lang="ts">
++  // SPIKE 2 (throwaway, never committed): Mica / Acrylic test page.
+   import { invoke } from "@tauri-apps/api/core";
+ 
+-  let version = $state("");
++  const effects = ["mica", "tabbed", "acrylic", "none"] as const;
++  let current = $state("mica");
++  let error = $state("");
++
++  async function pick(name: string) {
++    error = "";
++    try {
++      await invoke("spike_set_effect", { name });
++      current = name;
++    } catch (e) {
++      error = String(e);
++    }
++  }
+ 
+   $effect(() => {
+-    invoke<string>("app_version").then((v) => (version = v));
++    pick("mica");
+   });
+ </script>
+ 
+-<!-- Placeholder until M5 builds the real UI from the approved prototype (docs/milestones.md). -->
+ <main>
+-  <h1>WinRice</h1>
+-  <p>{version}</p>
++  <h1>Spike 2: backdrop</h1>
++  <p>Current: <strong>{current}</strong> {#if error}<span class="err">error: {error}</span>{/if}</p>
++  <div class="row">
++    {#each effects as e (e)}
++      <button class:active={current === e} onclick={() => pick(e)}>{e}</button>
++    {/each}
++  </div>
++  <section class="card">
++    <h2>A card on the backdrop</h2>
++    <p>Move a colourful window behind this one, drag and resize it, and click another window to make this one inactive.</p>
++  </section>
++  <section class="solid">
++    <h2>A solid surface</h2>
++    <p>For comparison: no transparency here.</p>
++  </section>
+ </main>
++
++<style>
++  :global(html), :global(body) {
++    background: transparent;
++    margin: 0;
++    font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
++    color-scheme: light dark;
++  }
++  main { padding: 24px; display: grid; gap: 16px; color: CanvasText; }
++  .row { display: flex; gap: 8px; }
++  button { padding: 6px 14px; border-radius: 6px; border: 1px solid #8884; background: #fff2; color: inherit; font: inherit; }
++  button.active { background: #4a8cff; color: white; }
++  .card { padding: 16px; border-radius: 8px; background: light-dark(#ffffff99, #2a2a2a99); border: 1px solid #8883; }
++  .solid { padding: 16px; border-radius: 8px; background: light-dark(#f3f3f3, #202020); }
++  .err { color: #e55; margin-left: 12px; }
++</style>

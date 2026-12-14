@@ -4,7 +4,7 @@ Project decisions, newest first. Read this first in every new conversation and a
 
 ## Where things stand (updated 2026-12-04)
 
-- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; the Hyper-V test VM replaced the Sandbox and its no-op baseline is clean; spikes 3 (YASB MSI) and 4 (standard-user UAC) answered (2026-12-10, 2026-12-13); Mica with the running app is left. Each feature still gets an approved spec before code.
+- **Phase:** M0 in progress (2026-12-04): skeleton and CI done; the Hyper-V test VM replaced the Sandbox and its no-op baseline is clean; spikes 3 (YASB MSI), 4 (standard-user UAC) and 2 (Mica) answered (2026-12-10, 2026-12-13, 2026-12-14), so all M0 spikes are done. Each feature still gets an approved spec before code.
 - **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (approved). Index: `docs/adr/README.md`.
 - **Review:** the pre-production review (`docs/reviews/2026-12-04-preproduction-review.md`) was applied to all documents; finding-by-finding resolution in `docs/reviews/2026-12-04-review-resolution.md`.
 - **Existing code:** assessed, `docs/assessment/2026-12-02-current-state.md`. A scaffold, not a prototype: IPC commands are stubs (magic strings, dummy content), no multi-file transaction / journal / manifest, a file that did not exist before an apply cannot be rolled back, Tauri config wrong (CSP null, unused `opener` grant, titlebar lacks window permissions). Worth keeping: `write_atomically` as a base (needs Windows lock/AV retry and failure-path tests), about 15–20% of the Rust and 10% of the frontend. cargo test 24 pass, clippy clean, tsc pass, no frontend tests. Keep / rewrite is decided after the architecture ADRs; the assessment recommends deleting `.agents/rules/`.
@@ -22,6 +22,15 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **Test VM instead of Windows Sandbox (raised 2026-12-07; changed 2026-12-08).** The Sandbox is broken on the developer PC and is replaced by a Hyper-V VM (entry "Hyper-V test VM replaces Windows Sandbox"). Next: the user enables Hyper-V and downloads a Windows 11 ISO from Microsoft; then the VM is set up with a clean checkpoint. It blocks the same three things the Sandbox did: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty diff).
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-14: M0 spike 2 answered (Mica / Acrylic in Tauri 2)
+- Checked by the user on the developer PC. Findings: `docs/research/2026-12-04-m0-spikes.md` §2. Throwaway code: `tools/spikes/mica/`.
+- **It confirms ADR 0001's expectation:** Mica, Mica Alt (Tabbed) and Acrylic all work in a Tauri 2 window, switch at runtime, and drag and resize without lag; inactive windows and "transparency effects off" fall back to a solid colour drawn by Windows.
+- **Changes proposed, waiting for the user's approval (not applied):**
+  1. ADR 0001: replace "not yet verified; checked in the first UI prototype" with "verified 2026-12-14 (M0 spike 2)".
+  2. ADR 0001 (or spec 002's visual rules): the page background is transparent only while a backdrop effect is applied; otherwise (Windows 10, the call fails) it is a solid theme colour. Default backdrop: Mica, as spec 002 says.
+  3. Open question for the UI prototype (no decision now): native title bar (simple, but drawn in the accent colour above the Mica area) or a custom title bar that blends with Mica (needs `decorations: false` and window permissions, ADR 0007).
+- With spikes 1 to 5 answered, M0's spikes are done.
 
 ## 2026-12-13: M0 spike 4 answered (UAC for a standard user)
 - Run in the test VM with a standard account `stduser` and the administrator `tester`. Findings: `docs/research/2026-12-04-m0-spikes.md` §4.
