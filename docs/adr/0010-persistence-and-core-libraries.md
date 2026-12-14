@@ -18,6 +18,7 @@ The review found decisions that block the first milestone: how the journal, gene
    - **Depth:** `libyaml-safer` has no nesting limit of its own, so WinRice's tree builder caps the depth.
    - **Duplicate keys:** the parser doesn't report them (PyYAML silently keeps the last one), so the tree builder refuses them.
    - WinRice builds a typed tree and refuses any anchor, alias, merge key (`<<`), tag or non-string mapping key. Plain scalars are typed with the YAML 1.1 rules PyYAML uses (YASB's parser), so `on` is a boolean as YASB would read it. The installed `config.yaml` is WinRice's own canonical output with every string quoted (spec 001 §6).
+   - **Schema check (L3), added 2026-12-15 (spec 004):** the tree is validated against YASB's own `schema.json` with a JSON Schema crate (for example `jsonschema`), not with typed Rust models generated from the schema. The typed tree is converted to JSON for the check.
 3. **CSS:** WinRice first applies YASB's preprocessing in YASB's order (comment stripping including its `//` rule, then the rest, research §6), then tokenizes with `cssparser` and writes out only accepted tokens (spec 001 §6 L5).
 4. **IPC types** are generated from the Rust command definitions (`tauri-specta`) if it has a stable release for Tauri 2 when UI work starts; otherwise hand-written, with the IPC contract test of ADR 0009 level 8 checking both sides.
 5. **Logging:** `tracing`, written to `<state>\logs` with size-capped rotation (privacy decision, 2026-12-03); the exact writer crate is chosen in implementation.
