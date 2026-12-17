@@ -23,6 +23,16 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: Quality plan (after the codebase quality score discussion)
+The user approved all of these; order and placement are mine.
+- **Test strength, systematic:** `cargo-mutants` (mutation testing) and `cargo-llvm-cov` (coverage). Every PR runs `cargo mutants --in-diff` on the changed code in CI; a surviving mutant in `engine` or `pack` needs a test or a written reason in the PR. A full run happens at each milestone boundary, its score recorded in that milestone's review. Next PR, before M2 step 3b.
+- **Independent review:** the code review of each PR runs in a fresh subagent that did not write the code (it gets the diff, the spec and `status.md`), never in the author's own context. Milestone reviews add a second reviewer on a different model. The billed cloud review (`/code-review ultra`) is not used: the user's plan is the budget.
+- **Security review:** a separate review of the code against ADR 0007's threat model, once at the end of M2 (the validator is the trust boundary) and again before M4 (packs come from the internet).
+- **Fuzzing and the 200 ms budget:** stay M2 step 9; the budget is measured in CI.
+- **Windows end-to-end tests:** CLI scenarios on CI's Windows runner in temporary folders and the `HKCU\Software\WinRice-Test` key, so part of the VM checks runs on every PR. Done in M2.5 with the engine front door.
+- **M2.5 confirmed** (front door, error codes, narrow API, logging). Errors become codes plus arguments, translated by the UI (English and Turkish), as validator findings already are.
+- **Documentation drift** is accepted as normal: fixed when found, no extra process.
+
 ## 2026-12-18: M2 step 3a, L2 YAML; deprecated keys move to step 3b
 - **Built:** `pack::yaml` reads each YASB component's `config.yaml` into a typed tree and runs L2-001 to L2-014 (spec 004 §5.3), each with a fixture and unit tests; the plain-scalar typing is PyYAML 6.0.3's resolver written out by hand (no regex crate), one test case per pattern branch.
 - **`libyaml-safer` is vendored** in `vendor/libyaml-safer` (0.3.0, MIT) with the surrogate-pair patch, wired through `[patch.crates-io]` and excluded from the workspace; `PATCHES.md` says what changed and when to drop the copy. Vendoring was chosen over a git fork: the patch is reviewed in this repo's PRs and builds offline.
