@@ -8,7 +8,8 @@ Runs on the host, by a member of Hyper-V Administrators; no elevation needed. It
   2. waits until PowerShell Direct answers as `tester` (password from tools\vm\out\tester-password.txt);
   3. copies tools\sandbox (without results) to C:\harness in the VM;
   4. runs Run-Scenario.ps1 there: settle, snapshot, scenario, snapshot, diff;
-  5. copies C:\results back to tools\sandbox\results\<scenario>-<time>\ and prints the residue.
+  5. copies C:\results back to tools\sandbox\results\<scenario>-<time>\ (also after a failure) and prints the residue.
+Exits 1 unless the scenario passed and the diff found no residue.
 The VM is turned off at the end (it only runs while a scenario runs); the next run restores the checkpoint.
 #>
 [CmdletBinding()]
@@ -40,6 +41,7 @@ while (-not $session) {
         Start-Sleep -Seconds 5
     }
 }
+$dest = Join-Path $harness ("results\{0}-{1:yyyyMMdd-HHmmss}" -f $Scenario, (Get-Date))
 try {
     Invoke-Command -Session $session -ScriptBlock {
         Remove-Item C:\harness, C:\results -Recurse -Force -ErrorAction SilentlyContinue
@@ -53,12 +55,13 @@ try {
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
         & C:\harness\Run-Scenario.ps1 -Scenario $Scenario -SettleSeconds $SettleSeconds
     } -ArgumentList $Scenario, $SettleSeconds
-
-    $dest = Join-Path $harness ("results\{0}-{1:yyyyMMdd-HHmmss}" -f $Scenario, (Get-Date))
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item -Path 'C:\results\*' -Destination $dest -FromSession $session -Recurse
 }
 finally {
+    # Bring back whatever the run left, even when it failed, before the VM goes
+    # off and the next run's restore deletes it (review 2026-12-18 #5).
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    try { Copy-Item -Path 'C:\results\*' -Destination $dest -FromSession $session -Recurse -ErrorAction Stop }
+    catch { Write-Warning "Couldn't copy the results back: $_" }
     Remove-PSSession $session
     # The VM only runs while we use it (user, 2026-12-12). Turning it off loses nothing:
     # every run starts by restoring the checkpoint.
@@ -66,6 +69,11 @@ finally {
 }
 
 Write-Host "Results: $dest"
-Get-Content (Join-Path $dest 'done.txt')
+$doneFile = Join-Path $dest 'done.txt'
+$done = if (Test-Path $doneFile) { (Get-Content $doneFile -Raw).Trim() } else { '(no done.txt)' }
+$done
 $residue = Join-Path $dest 'residue.txt'
 if (Test-Path $residue) { Get-Content $residue }
+# A clean run is "exit=0 scenario=ok"; anything else fails the command, so a
+# script reading only the exit code can't take a dirty run for a clean one.
+if ($done -ne 'exit=0 scenario=ok') { exit 1 }
