@@ -19,7 +19,7 @@ Goal: a clean repository and answers to the facts we haven't verified yet.
 - Create the workspace layout (ADR 0009): `winrice-core`, `winrice-cli`, `src-tauri`, Svelte frontend. Set the licence fields, the bundle identifier, the Svelte 5 rules file and lint config (ADR 0002).
 - CI on `windows-latest`: fmt, clippy, tests, `cargo deny`, frontend lint and `svelte-check`.
 - Windows Sandbox harness: a `.wsb` config and a script that snapshots the profile and HKCU, runs a scenario and diffs.
-- **Spikes** (throwaway code, findings written to `docs/research/`): Mica/Acrylic in Tauri 2; the YASB MSI's install, upgrade, downgrade and uninstall leftovers; UAC for a standard user in Sandbox; GitHub archive download by commit SHA; whether `saphyr-parser` and `cssparser` handle the fixtures (ADR 0010).
+- **Spikes** (throwaway code, findings written to `docs/research/`): Mica/Acrylic in Tauri 2; the YASB MSI's install, upgrade, downgrade and uninstall leftovers; UAC for a standard user in Sandbox; GitHub archive download by commit SHA; whether the YAML parser and `cssparser` handle the fixtures (ADR 0010; `saphyr-parser` was replaced by `libyaml-safer` on 2026-12-07).
 - Specs: none (setup work).
 - Done when: CI is green on an empty skeleton, the Sandbox harness produces an empty diff for a no-op scenario, and every spike has a written answer.
 
@@ -39,6 +39,14 @@ Goal: WinRice can read any pack and say exactly what it would install.
 - CLI: `validate <pack dir>` with the plan of what would be installed and which widgets lose commands.
 - Specs: 004 validator rules and fixtures.
 - Done when: every fixture gets its expected verdict, typical pack validation is under 200 ms (ADR 0006), and a fuzzing run on Linux finds no crash.
+
+### M2.5. Core service (added 2026-12-18, from the architecture review)
+Goal: the engine has one front door that the CLI and the app both use, before M3 adds long-running steps.
+- `winrice_core::app::Engine`: start-up order, the needs-repair block, saved plans, labels and pruning move out of the CLI (review finding 1).
+- Engine errors as stable codes with arguments, like validator findings, so the UI can translate them (finding 2).
+- `Send + Sync` on the `sys` traits and a progress sink (finding 3); the pack ingestion path in the core (finding 6); logging (finding 7); a narrow public API, `sys::fake` behind a `test-support` feature (finding 9).
+- Specs: ADR 0009 and spec 003 notes; ADR 0011 (app runtime model: one engine worker thread, progress events, cancel only before the journal is written) can wait until before M5.
+- Done when: the CLI is a thin shell over `Engine`, every engine error has a code, and all tests pass unchanged in what they check.
 
 ### M3. YASB end to end (from a local folder)
 Goal: the first real "apply a theme" on a real Windows, from the CLI.

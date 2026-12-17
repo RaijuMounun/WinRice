@@ -1,6 +1,6 @@
 # WinRice: technical overview
 
-Status on 2026-12-07. What is done, and what is left. The details live in the linked documents; this page is the map. Turkish version: [technical-overview.tr.md](technical-overview.tr.md). The two are kept in step.
+Status on 2026-12-18. What is done, and what is left. The details live in the linked documents; this page is the map. Turkish version: [technical-overview.tr.md](technical-overview.tr.md). The two are kept in step.
 
 ## What WinRice is
 
@@ -71,7 +71,7 @@ The positioning is "make Windows yours, safely". WinRice behaves like a Windows 
   - Findings from the first runs: Windows itself changes about 100 things in the first minute after logon, including the taskbar size values that YASB also touches. Instead of hiding that noise in the allowlist, the harness now waits two minutes before the first snapshot. An empty scenario now produces zero differences, with a single narrow allowlist entry (the registry hive's own log file).
 - **GitHub download spike:** downloading a repository archive by full commit hash from GitHub's download host doesn't count against the API rate limit. The API's own archive endpoint does count.
 
-### M1 so far: the system layer
+### M1: the system layer
 
 All system access goes through three small interfaces: files, the HKCU registry, and a clock. The engine never calls Windows directly. This gives two implementations of everything.
 
@@ -91,7 +91,7 @@ This makes the key test possible: run a theme change, crash it at every single s
 - **Links are never followed.** Symbolic links and junctions are reported as such and refused, so a theme can't trick WinRice into writing somewhere else.
 - **The registry is handled exactly.** Only HKCU can even be expressed in the code, so other hives are out of reach by construction. Keys are created one level at a time and deleted only when empty, never as a whole tree. Values are stored as raw bytes, so something like `%LOCALAPPDATA%` is kept as written, never expanded.
 
-### M1 so far: state database and content store
+### M1: state database and content store
 
 - **Database:** the schema from the spec.
   - Tables reject values of the wrong type and invalid states.
@@ -103,7 +103,7 @@ This makes the key test possible: run a theme change, crash it at every single s
   - A file is fully on disk before any database row points to it.
   - Saving was tested by crashing it at every system call, before and after the call took effect. The result is always a whole file or nothing, and trying again always succeeds.
 
-### M1 so far: resources and plans
+### M1: resources and plans
 
 - **Resource keys** name what WinRice manages, for example `file:{RoamingAppData}\yasb\config.yaml` or a registry value under HKCU.
   - Paths start from a known folder (profile, roaming or local app data, WinRice's state folder), so a moved profile still works.
@@ -148,29 +148,33 @@ A hostile review of the engine code, the tests, the Sandbox harness and CI found
 
 Test count: 138 tests, all passing (139 with the crash test). 101 run against the fake system and an in-memory database; 37 run on the real disk and registry, in a temp folder and under `HKCU\Software\WinRice-Test` only.
 
+### M1: the engine, the CLI and the test VM (done 2026-12-14)
+
+- Transactions with a journal, rollback, crash recovery, "needs repair" and "keep things as they are", history, restore points, drift and pruning (spec 003). The developer CLI drives all of it on a test root. Crash-at-every-call and random-sequence tests pass.
+- The Hyper-V test VM replaced Windows Sandbox (`tools/vm/`); M1's done condition ran there with no residue. All M0 spikes (YASB MSI, standard-user UAC, Mica) are answered in `docs/research/`.
+
 ## To do
 
-### M1, the rest: the engine itself
+### M2 Packs and the validator (in progress)
 
-- **The developer CLI:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor` and `resolve`, all with JSON output.
-- **Tests:**
-  - crash at every system call, for every fixture plan;
-  - random sequences of apply, rollback, drift and prune that must keep the invariants;
-  - a Sandbox run that writes and rolls back, then shows an empty diff.
+- **Done:** steps 1 and 2 of 9 (spec 004): the validation report, the manifest rules (MF), the file rules (L1), the fixture harness with generated cases, and `winrice validate`. Next: L2 YAML.
+- **Reviews on 2026-12-18:** the validator (8 findings), the engine code that had never been reviewed (5 findings) and the whole design (architecture review, 13 findings). All code findings are fixed. Work now goes through branches and pull requests.
 
-### M0, still open (they feed later milestones, not the engine)
+### M2.5 Core service (between M2 and M3)
 
-- **YASB MSI behaviour:** install, upgrade, downgrade, uninstall, and what is left behind. Runs in the Sandbox; needs the user's go-ahead to download YASB there.
-- **The Windows permission prompt for a standard (non-admin) user**, in the Sandbox.
-- **Mica and Acrylic window effects in Tauri**, once the app window exists.
-- **Sandbox baseline with the new snapshot.** The snapshot was improved in the code review but not yet re-run in the Sandbox: Windows Sandbox failed to start on 2026-12-07 (error 0x80070490). Priority high: it must work before M1 can close, and the two Sandbox spikes above wait for it too. Try a restart first.
-- **OneDrive placeholders.** Files that live only in the cloud until opened. WinRice already reports "this file is only in OneDrive" when it can't download one, but there is no automatic test yet. Real OneDrive needs an account sign-in and isn't wanted on the development PC for now. A possible later route without OneDrive: a small test-only cloud provider built on the same Windows API that OneDrive uses, run in the Sandbox.
+- One front door for the engine (`winrice_core::app::Engine`) that the CLI and the app share; error codes instead of English sentences; thread-safe system traits and progress reports; a narrow public API. From the architecture review (`docs/reviews/2026-12-18-architecture-review.md`).
+
+### Still open
+
+- **OneDrive placeholders.** Files that live only in the cloud until opened. WinRice already reports "this file is only in OneDrive" when it can't download one, but there is no automatic test yet. Real OneDrive needs an account sign-in and isn't wanted on the development PC for now.
+- **VM no-op baseline:** a `noop` run on 2026-12-18 found 43 rows of Windows background noise; the allowlist needs them before the runner's exit code means anything.
 
 ### Later milestones
 
 | Milestone | Goal |
 | :- | :- |
 | **M2** Packs and the validator | Read any pack and say exactly what would be installed. Every validation rule has a fixture pack. Parsers are fuzzed. Validation takes under 200 ms. |
+| **M2.5** Core service | One engine front door for the CLI and the app, error codes, progress, a narrow API (architecture review, 2026-12-18). |
 | **M3** YASB end to end | The first real theme apply from a local folder: stop YASB, write, start, check it is healthy, roll back if not. Also wallpaper, fonts, installing YASB through its MSI with elevation, and the command consent dialog. |
 | **M4** Fetching and links | Packs from GitHub links, `winrice://` links, pack updates shown as a plan, repo-hijack checks. |
 | **M5** The app | The Svelte UI for every flow, Turkish and English, keyboard and screen-reader support, cold start under 1.5 s, and a browser mode against a fake backend. |
