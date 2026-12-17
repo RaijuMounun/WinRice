@@ -7,6 +7,7 @@ pub mod engine;
 pub mod fetch;
 pub mod pack;
 pub mod sys;
+pub mod winname;
 
 /// The WinRice version, shared by the app and the CLI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -312,55 +312,15 @@ fn bad_name(path: &str) -> Option<&'static str> {
     if segs.len() > MAX_DEPTH + 1 {
         return Some("depth");
     }
-    for s in segs {
-        if s.contains(':') {
-            return Some("stream");
-        }
-        if s.chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
-        {
-            return Some("character");
-        }
-        if s.ends_with('.') || s.ends_with(' ') {
-            return Some("trailing");
-        }
-        if reserved(s) {
-            return Some("reserved");
-        }
-    }
-    None
+    // Windows' own name rules, shared with the engine ([`crate::winname`]).
+    segs.into_iter()
+        .find_map(|s| crate::winname::check_segment(s).err())
+        .map(crate::winname::NameError::reason)
 }
 
-/// Windows device names, with or without an extension (`NUL.txt` too).
-fn reserved(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or("").trim_end();
-    let upper = stem.to_uppercase();
-    if matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) {
-        return true;
-    }
-    let mut chars = upper.chars();
-    let head: String = chars.by_ref().take(3).collect();
-    let tail: Vec<char> = chars.collect();
-    (head == "COM" || head == "LPT")
-        && tail.len() == 1
-        && matches!(tail[0], '0'..='9' | '¹' | '²' | '³')
-}
-
-/// Folds a path the way NTFS compares names: each character upper-cased on
-/// its own (simple mapping), so `σ` and `ς` collide as they do on disk.
+/// Folds a path the way NTFS compares names ([`crate::winname::fold_case`]).
 fn fold(path: &str) -> String {
-    path.chars()
-        .map(|c| {
-            let mut up = c.to_uppercase();
-            match (up.next(), up.next()) {
-                (Some(u), None) => u,
-                _ => c,
-            }
-        })
-        .collect()
+    crate::winname::fold_case(path)
 }
 
 /// Lower-case extension, or empty.
@@ -423,16 +383,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn device_names() {
-        for n in ["CON", "nul.txt", "COM1", "lpt9.png", "COM¹", "aux .css"] {
-            assert!(reserved(n), "{n}");
-        }
-        for n in ["CONSOLE", "COM10", "nulls.txt", "config.yaml"] {
-            assert!(!reserved(n), "{n}");
-        }
-    }
-
-    #[test]
     fn traversal_forms() {
         assert_eq!(traversal("../x"), Some("dots"));
         assert_eq!(traversal("a/./b"), Some("dots"));
@@ -445,7 +395,10 @@ mod tests {
 
     #[test]
     fn case_folding_matches_ntfs() {
-        assert_eq!(fold("a/σ.png"), fold("A/ς.PNG"));
+        // Windows' table leaves the final sigma alone: two files on NTFS.
+        assert_ne!(fold("a/σ.png"), fold("A/ς.PNG"));
+        assert_eq!(fold("a/σ.png"), fold("A/Σ.PNG"));
+        assert_ne!(fold("ı.txt"), fold("I.txt"), "dotless i is not I on NTFS");
         assert_eq!(fold("Styles.css"), fold("styles.css"));
         assert_ne!(fold("ß"), fold("ss"));
     }

@@ -82,7 +82,7 @@ impl Roots {
     /// known folders on purpose. A link made between this check and the write
     /// is not caught; making one needs the same rights as editing the files.
     pub fn resolve(&self, fs: &dyn Fs, path: &VPath) -> SysResult<PathBuf> {
-        if path.parts.iter().any(|p| short_name(p)) {
+        if path.parts.iter().any(|p| crate::winname::is_short_name(p)) {
             return Err(SysError::InvalidPath(
                 "an 8.3 short name; use the long name".into(),
             ));
@@ -131,22 +131,6 @@ impl Roots {
     }
 }
 
-/// Whether a path part has the shape of an 8.3 short name (`WINRIC~1`,
-/// `DOCUM~12.TXT`). Windows resolves such an alias to a long name, so a text
-/// comparison (the own-state check) could be walked around (review finding
-/// 4, 2026-12-18). Packs never need one.
-fn short_name(part: &str) -> bool {
-    let (base, ext) = part.rsplit_once('.').unwrap_or((part, ""));
-    let Some((_, digits)) = base.rsplit_once('~') else {
-        return false;
-    };
-    base.len() <= 8
-        && ext.len() <= 3
-        && !ext.contains('~')
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// Why a resource key was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid resource key {key:?}: {why}")]
@@ -169,35 +153,20 @@ pub struct VPath {
     parts: Vec<String>,
 }
 
-/// Characters Windows refuses in file names, plus `|` and `{}` that the key
-/// syntax uses. Control characters are refused separately.
-const BAD_NAME_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*', '{', '}'];
-
-/// Names that open a device instead of a file on Windows.
-const DEVICE_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
-    "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9",
-];
-
+/// Windows' own name rules ([`crate::winname`], shared with the validator),
+/// plus `{}` that the key syntax uses.
 fn check_name(part: &str) -> Result<(), &'static str> {
-    if part.is_empty() || part == "." || part == ".." {
-        return Err("empty, '.' or '..' path part");
+    use crate::winname::{NameError, check_segment};
+    match check_segment(part) {
+        Ok(()) if part.contains(['{', '}']) => Err("character not allowed in a file name"),
+        Ok(()) => Ok(()),
+        Err(NameError::Dots) => Err("empty, '.' or '..' path part"),
+        Err(NameError::Stream | NameError::Character) => {
+            Err("character not allowed in a file name")
+        }
+        Err(NameError::Trailing) => Err("file names can't end with a dot or a space on Windows"),
+        Err(NameError::Device) => Err("reserved device name"),
     }
-    if part
-        .chars()
-        .any(|c| c.is_control() || BAD_NAME_CHARS.contains(&c))
-    {
-        return Err("character not allowed in a file name");
-    }
-    if part.ends_with(['.', ' ']) {
-        return Err("file names can't end with a dot or a space on Windows");
-    }
-    let stem = part.split('.').next().unwrap_or(part).trim_end();
-    if DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem)) {
-        return Err("reserved device name");
-    }
-    Ok(())
 }
 
 impl VPath {
@@ -517,6 +486,16 @@ fn kind_from_name(s: &str) -> Option<RegKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Architecture review finding 5 (2026-12-18): the engine and the
+    /// validator must agree on device names; `COM0` and `COM¹` open devices too.
+    #[test]
+    fn device_names_match_the_validator() {
+        for name in ["COM0", "lpt0.txt", "COM¹", "LPT³.png", "CON", "nul.css"] {
+            let key = format!(r"file:{{Profile}}\{name}");
+            assert!(ResourceKey::parse(&key).is_err(), "{key} must be refused");
+        }
+    }
 
     #[test]
     fn keys_round_trip_and_ignore_case() {
