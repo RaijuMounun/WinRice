@@ -11,7 +11,7 @@ Read this at the start of every conversation and after every compaction. It is s
 ## Rules in force
 
 - Every feature needs an approved spec in `docs/specs/` before code; the user approves every spec and ADR change.
-- Git: one branch per step or fix, a PR, a code review of the PR diff, green CI, then squash merge. Never commit to `master`. Review findings are fixed with a failing test first.
+- Git: one branch per step or fix, a PR, a code review of the PR diff by a fresh subagent that did not write it, green CI (including mutation testing of the diff, once added), then squash merge. Never commit to `master`. Review findings are fixed with a failing test first.
 - Record each decision in `docs/decisions.md` when it is made (append, newest first; supersede, don't rewrite). Update this file when the phase, the next step or an open item changes.
 - Heavy reading goes to one subagent that writes its result to a file. The user is on the Pro plan.
 
@@ -28,6 +28,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Open items
 
+- **Quality plan (2026-12-18):** next PR adds `cargo-mutants` (per-PR `--in-diff`) and coverage; PR reviews run in a fresh subagent; security reviews at the end of M2 and before M4; Windows end-to-end CLI tests in M2.5.
 1. **Registry symbolic links** (due with spec 005): refuse `REG_LINK` keys at every level before packs or the adapter can name registry keys.
 2. **VM no-op baseline:** 43 rows of Windows background noise from 2026-12-18 need allowlist entries.
 3. **Architecture review findings** not yet scheduled in a milestone: 4 (M3 model questions, in spec 005), 8 (migrations, before M6), 11 (middle test layer), 13 (smaller notes).
