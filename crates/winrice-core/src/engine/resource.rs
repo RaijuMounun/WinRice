@@ -132,7 +132,7 @@ impl Roots {
 }
 
 /// Whether a path part has the shape of an 8.3 short name (`WINRIC~1`,
-/// `DOCUME~12.TXT`). Windows resolves such an alias to a long name, so a text
+/// `DOCUM~12.TXT`). Windows resolves such an alias to a long name, so a text
 /// comparison (the own-state check) could be walked around (review finding
 /// 4, 2026-12-18). Packs never need one.
 fn short_name(part: &str) -> bool {
@@ -636,7 +636,7 @@ mod tests {
             // 8.3 short names may lead to the same folder (review finding 4,
             // 2026-12-18); refused anywhere.
             r"file:{LocalAppData}\WINRIC~1\winrice.db",
-            r"file:{Profile}\DOCUME~12\x.txt",
+            r"file:{Profile}\DOCUM~12\x.txt",
             r"dir:{LocalAppData}\WinRice",
         ] {
             let k = ResourceKey::parse(refused).expect(refused);
