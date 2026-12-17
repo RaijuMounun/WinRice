@@ -82,6 +82,11 @@ impl Roots {
     /// known folders on purpose. A link made between this check and the write
     /// is not caught; making one needs the same rights as editing the files.
     pub fn resolve(&self, fs: &dyn Fs, path: &VPath) -> SysResult<PathBuf> {
+        if path.parts.iter().any(|p| short_name(p)) {
+            return Err(SysError::InvalidPath(
+                "an 8.3 short name; use the long name".into(),
+            ));
+        }
         if self.is_own_state(&self.join(path)) {
             return Err(SysError::InvalidPath(
                 "WinRice's own state: under the state folder only packs may be managed".into(),
@@ -124,6 +129,22 @@ impl Roots {
         let inside = |root: &str| path == root || path.starts_with(&format!("{root}\\"));
         inside(&state) && !inside(&format!("{state}\\PACKS"))
     }
+}
+
+/// Whether a path part has the shape of an 8.3 short name (`WINRIC~1`,
+/// `DOCUME~12.TXT`). Windows resolves such an alias to a long name, so a text
+/// comparison (the own-state check) could be walked around (review finding
+/// 4, 2026-12-18). Packs never need one.
+fn short_name(part: &str) -> bool {
+    let (base, ext) = part.rsplit_once('.').unwrap_or((part, ""));
+    let Some((_, digits)) = base.rsplit_once('~') else {
+        return false;
+    };
+    base.len() <= 8
+        && ext.len() <= 3
+        && !ext.contains('~')
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Why a resource key was refused.
@@ -612,6 +633,11 @@ mod tests {
             r"dir:{State}\plans",
             r"file:{LocalAppData}\winrice\STORE\55\5500",
             r"dir:{LocalAppData}\WinRice",
+            // 8.3 short names may lead to the same folder (review finding 4,
+            // 2026-12-18); refused anywhere.
+            r"file:{LocalAppData}\WINRIC~1\winrice.db",
+            r"file:{Profile}\DOCUME~12\x.txt",
+            r"dir:{LocalAppData}\WinRice",
         ] {
             let k = ResourceKey::parse(refused).expect(refused);
             assert!(
@@ -627,6 +653,8 @@ mod tests {
             r"file:{State}\packs\a\theme.css",
             r"file:{LocalAppData}\WinRice\Packs\a\x",
             r"file:{LocalAppData}\WinRice2\x",
+            r"file:{Profile}\a~b\x.txt",
+            r"file:{Profile}\name~1.longext\x",
         ] {
             let k = ResourceKey::parse(allowed).expect(allowed);
             assert!(
