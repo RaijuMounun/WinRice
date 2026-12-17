@@ -4,7 +4,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Now (2026-12-18)
 
-- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 of 9 done (manifest rules, file rules L1, fixture harness, `winrice validate`). Next: step 3, L2 YAML. Before it: the shared Windows-name module (architecture review finding 5).
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 of 9 done (manifest rules, file rules L1, fixture harness, `winrice validate`). Next: step 3, L2 YAML. (The shared Windows-name module, architecture review finding 5, is done.)
 - **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
 - **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
 

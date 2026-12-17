@@ -23,6 +23,11 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: One shared module for Windows name rules (`winname`)
+- **Architecture review finding 5, done:** `winrice_core::winname` (pure) now holds the case folding with Windows' own upcase table, the device names, the segment rules and the 8.3 short-name shape. The engine's key checks and the validator's L1 checks both use it; `sys::fold_case` is a re-export.
+- **The engine refused too little:** it accepted `COM0`, `LPT0` and the superscript forms (`COM¹`), which open devices too; a test that failed first shows it now refuses them.
+- **Correction to the validator review of the same day:** NTFS does not treat `σ` and `ς` as the same name. Windows' upcase table (generated from `RtlUpcaseUnicodeChar` and checked against real NTFS in `tests/win32_fs.rs`) leaves the final sigma alone. The earlier fix had switched L1-003 to Rust's `to_uppercase`, which over-flagged; it now uses the same table as the engine.
+
 ## 2026-12-18: Architecture review decisions, M2.5, and a shorter every-time read
 - **The user accepted** the review's top 5 recommendations and the document fixes, approved a core step between M2 and M3, and left the four design questions to me. My calls, with the reasons:
   - **Order:** finding 5 (one shared module for Windows name rules and case folding; the `pack` and `engine` copies already disagree) before M2 step 3, in its own PR; finding 10 (document drift) now; the rest of M2 as planned; then **M2.5 core service** (findings 1, 2, 3's bounds and progress, 6, 7, 9), added to `docs/milestones.md`.
