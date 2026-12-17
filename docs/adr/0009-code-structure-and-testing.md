@@ -65,5 +65,11 @@ Instead of a coverage percentage: every operation kind, every validator rule and
 - Fakes can drift from real Windows behaviour; level 5 and 7 tests exist to catch that, and every bug found on real Windows gets a fake-level regression test.
 - The engine can later run headless (a CLI for authors or a test harness) without changes.
 
+## Notes (2026-12-18, architecture review)
+- **Layout as built:** the engine doesn't use `pack`, and the tool adapter (spec 005) stays separate from the engine (decision of 2026-12-07). From M2.5 on: `src-tauri` and the CLI → `winrice_core::app::Engine` → `engine`, `pack` and the adapter → the `sys` traits.
+- **Shared pure modules:** `pack` may use pure modules of the core that touch no system (the Windows name rules and case folding, `winname`), never `engine` or `sys`'s system access. Validator, extractor and engine then agree on what a valid and "the same" name is.
+- **Level 3:** the property tests are hand-written seeded sequences (8 seeds × 60 operations), not `proptest`.
+- **Tests on the developer PC** may write `HKCU\Software\WinRice-Test` (spec 003 §9) and nothing else in the real registry.
+
 ## Revisit when
 The single crate causes compile-time or boundary problems, `cargo-fuzz` gains Windows support, or Windows Sandbox stops being available on the developer's edition (Windows 11 Pro today).

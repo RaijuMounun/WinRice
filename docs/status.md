@@ -1,0 +1,35 @@
+# WinRice: where things stand
+
+Read this at the start of every conversation and after every compaction. It is short on purpose. History and reasons live in `docs/decisions.md` (the full log, newest first); read the entries for the area you are about to touch, not the whole file.
+
+## Now (2026-12-18)
+
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 of 9 done (manifest rules, file rules L1, fixture harness, `winrice validate`). Next: step 3, L2 YAML. Before it: the shared Windows-name module (architecture review finding 5).
+- **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
+- **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
+
+## Rules in force
+
+- Every feature needs an approved spec in `docs/specs/` before code; the user approves every spec and ADR change.
+- Git: one branch per step or fix, a PR, a code review of the PR diff, green CI, then squash merge. Never commit to `master`. Review findings are fixed with a failing test first.
+- Record each decision in `docs/decisions.md` when it is made (append, newest first; supersede, don't rewrite). Update this file when the phase, the next step or an open item changes.
+- Heavy reading goes to one subagent that writes its result to a file. The user is on the Pro plan.
+
+## Where to read before touching an area
+
+| Area | Read |
+| :- | :- |
+| Engine, state, transactions | spec 003, ADR 0003, ADR 0010; reviews `docs/reviews/2026-12-08-*`, `2026-12-18-post-m1-*` |
+| Validator (`pack`) | spec 004, spec 001, ADR 0010; decisions from 2026-12-15 on |
+| Code layout and tests | ADR 0009 (with its 2026-12-18 notes), `docs/reviews/2026-12-18-architecture-review.md` |
+| VM and Sandbox tools | the help header of each `tools/vm/*.ps1`, `tools/sandbox/README.md`; decisions 2026-12-08 to 2026-12-14 |
+| UI and flows | spec 002, ADRs 0001, 0002, 0007 |
+| Tool installs (M3) | ADR 0004, spikes in `docs/research/` |
+
+## Open items
+
+1. **Registry symbolic links** (due with spec 005): refuse `REG_LINK` keys at every level before packs or the adapter can name registry keys.
+2. **VM no-op baseline:** 43 rows of Windows background noise from 2026-12-18 need allowlist entries.
+3. **Architecture review findings** not yet scheduled in a milestone: 4 (M3 model questions, in spec 005), 8 (migrations, before M6), 11 (middle test layer), 13 (smaller notes).
+4. **Monetization:** open, nothing decided (decisions, Open 7).
+5. **UI:** the custom title bar is decided in the UI prototype; 2–3 visual directions before M5.

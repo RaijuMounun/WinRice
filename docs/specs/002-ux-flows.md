@@ -60,6 +60,7 @@ A left sidebar with four places, plus a top area for the "add theme" field:
 4. The last step is "Checking that the bar started" (ADR 0003 §7).
 5. On failure in the theme part (including a bar that doesn't start): WinRice rolls the theme back automatically, with no second permission prompt, and says what failed in plain words, with "Show technical details". If YASB was installed in step 1, it says: "The theme was not applied. YASB stays installed; you can remove it in Settings."
 6. If Windows needs a restart for YASB: "Restart Windows to finish installing YASB"; the bar part shows "finishes after restart".
+7. "Cancel" works until changes start: while planning, downloading, waiting for another installer or for the UAC prompt; nothing is changed then. Once the first change is written the button reads "Can't stop now" and is disabled, because stopping would mean a rollback in the middle; the user can undo from History right after (decided 2026-12-18, architecture review).
 7. On success: "Done" screen with a screenshot-like summary, "Undo" button, and "Go to My setup".
 
 ### F6. My setup

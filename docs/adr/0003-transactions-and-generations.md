@@ -47,5 +47,10 @@ Known patterns behind this design: the command pattern with recorded inverses (u
 - The store is not small: it holds font files (a Nerd Font family is tens of MB) and wallpapers (often 5–20 MB each). Content addressing stores each file once across commits and generations, pruning keeps it bounded, and Settings shows the size per restore point.
 - Item 6 is written from scratch with its tests (decided 2026-12-04); the scaffold's `write_atomically` is not reused.
 
+## Notes (2026-12-18, architecture review)
+- **§5 "Before WinRice":** built as a `first_seen` table (the state each resource had before WinRice first managed it) instead of a generation 0 (decided 2026-12-08). Restoring "Before WinRice" behaves as written.
+- **§7 health check: before the commit.** The apply checks YASB after the last step and before it commits; a failed check rolls back like any failed apply, so history shows only states that worked and the user sees why it failed (spec 002 F5). Committing first and then restoring was rejected: it would put a state that never worked into history and needs a second transaction for one failure.
+- **§11 state format until the first public preview:** schema v1 may still change in place, and a developer state from an older build is refused with "delete the test state" (the decision of 2026-12-02). From the first public preview on, changes are numbered migrations, each in one SQLite transaction, each with a test that opens a checked-in database of the previous version. The resource state text (`to_db`) gets a version prefix that moves with the plan-hash format version.
+
 ## Revisit when
 A supported tool needs machine-wide or elevated changes beyond its installer, or Windows offers a supported transaction API.

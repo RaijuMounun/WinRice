@@ -1,8 +1,8 @@
 # WinRice decision log
 
-Project decisions, newest first. Read this first in every new conversation and after every context compaction. Add an entry whenever something is decided; don't rewrite old entries, supersede them. Architecture decisions that need a full write-up get an ADR in `docs/adr/` and a one-line entry here.
+Project decisions, newest first. This is the full log: read the entries for the area you touch. The short current state, read every time, is `docs/status.md`. Add an entry whenever something is decided; don't rewrite old entries, supersede them. Architecture decisions that need a full write-up get an ADR in `docs/adr/` and a one-line entry here.
 
-## Where things stand (updated 2026-12-04)
+## Where things stood (2026-12-04; superseded by `docs/status.md`)
 
 - **Phase:** M0 in progress (2026-12-04): skeleton and CI done; the Hyper-V test VM replaced the Sandbox and its no-op baseline is clean; spikes 3 (YASB MSI), 4 (standard-user UAC) and 2 (Mica) answered (2026-12-10, 2026-12-13, 2026-12-14), so all M0 spikes are done. M1 (engine) done 2026-12-14, its done condition run in the VM; M2 (packs and the validator) is next. Each feature still gets an approved spec before code.
 - **Documents:** vision v0.2 (`docs/vision.md`, confirmed 2026-12-04); spec 001 (pack format) and spec 002 (UX flows) approved and revised after review; ADRs 0001–0007 accepted and revised after review; ADRs 0008–0010 accepted 2026-12-04. Milestone plan: `docs/milestones.md` (approved). Index: `docs/adr/README.md`.
@@ -22,6 +22,15 @@ Project decisions, newest first. Read this first in every new conversation and a
 8. **(Done 2026-12-14: the VM runs the baseline, spikes 3 and 4, and M1's done condition.)** **Test VM instead of Windows Sandbox (raised 2026-12-07; changed 2026-12-08).** The Sandbox is broken on the developer PC and is replaced by a Hyper-V VM (entry "Hyper-V test VM replaces Windows Sandbox"). Next: the user enables Hyper-V and downloads a Windows 11 ISO from Microsoft; then the VM is set up with a clean checkpoint. It blocks the same three things the Sandbox did: the no-op baseline with the improved snapshot, the YASB MSI and standard-user UAC spikes, and M1's done condition (a CLI apply and rollback with an empty diff).
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
+
+## 2026-12-18: Architecture review decisions, M2.5, and a shorter every-time read
+- **The user accepted** the review's top 5 recommendations and the document fixes, approved a core step between M2 and M3, and left the four design questions to me. My calls, with the reasons:
+  - **Order:** finding 5 (one shared module for Windows name rules and case folding; the `pack` and `engine` copies already disagree) before M2 step 3, in its own PR; finding 10 (document drift) now; the rest of M2 as planned; then **M2.5 core service** (findings 1, 2, 3's bounds and progress, 6, 7, 9), added to `docs/milestones.md`.
+  - **Health check: before the commit.** A failed check rolls back like any failed apply; history only shows states that worked (ADR 0003 note, matches spec 002 F5).
+  - **State format:** schema v1 may change in place until the first public preview; then numbered, tested migrations (ADR 0003 note).
+  - **Cancel:** only until the first change is written; after that "Can't stop now", and Undo right after (spec 002 F5 item 7). Stopping mid-apply would itself be a rollback, and an MSI install can't be stopped safely.
+- **Document fixes:** `CLAUDE.md` says Svelte 5, not React; the CSP's `img-src` is `'self'` only (ADR 0007 §3 forbids `asset:`, and the preview protocol doesn't exist yet); ADR 0009 notes (layout as built, shared pure modules, hand-written property tests, the test registry key); ADR 0003 notes (`first_seen`, health check, state format); milestones (`libyaml-safer`, M2.5); both technical overviews brought to 2026-12-18.
+- **Reading cost:** `docs/status.md` (about 2.5 KB) is now the every-time read: phase, rules in force, where to read per area, open items. This log stays the full, append-only history, read per area. The "Where things stand" section above is kept as history and marked superseded.
 
 ## 2026-12-18: Branches and PRs; whole-codebase and architecture reviews
 - **Workflow (user, 2026-12-18), for this and every project:** nothing goes to `master` directly any more. One branch per milestone step or fix, a PR, a code review of the PR diff, green CI, then merge. Review findings are fixed "red test first". Architecture reviews come at milestone boundaries. The cross-project setup (global instructions, a hook, branch protection notes) is done in ai-playbook.

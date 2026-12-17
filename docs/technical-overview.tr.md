@@ -1,6 +1,6 @@
 # WinRice: teknik genel bakış
 
-Durum: 7 Aralık 2026. Neler yapıldı, neler kaldı. Ayrıntılar bağlantı verilen belgelerde; bu sayfa bir harita. İngilizce sürümü: [technical-overview.md](technical-overview.md). İkisi birlikte güncel tutulur.
+Durum: 18 Aralık 2026. Neler yapıldı, neler kaldı. Ayrıntılar bağlantı verilen belgelerde; bu sayfa bir harita. İngilizce sürümü: [technical-overview.md](technical-overview.md). İkisi birlikte güncel tutulur.
 
 ## WinRice nedir
 
@@ -80,7 +80,7 @@ Konumlandırma: "Windows'u senin yap, güvenle". WinRice davranış olarak bir W
     - Boş bir senaryo artık sıfır fark üretiyor. İzin listesinde tek bir dar girdi var: kayıt defteri dosyasının kendi günlüğü.
 - **GitHub indirme denemesi:** GitHub'ın indirme sunucusundan tam commit hash'iyle arşiv indirmek API limitine sayılmıyor. API'nin kendi arşiv adresi sayılıyor.
 
-### M1'de şimdiye kadar
+### M1
 
 #### Sistem katmanı
 
@@ -162,29 +162,33 @@ Motor kodu, testler, Sandbox düzeneği ve CI düşmanca bir gözle incelendi ve
 
 Test sayısı: 138 test, hepsi geçiyor (çökme testiyle 139). 101'i sahte sistem ve bellekteki veritabanıyla, 37'si gerçek disk ve kayıt defteri üzerinde çalışıyor; bunlar sadece geçici bir klasörde ve `HKCU\Software\WinRice-Test` altında.
 
+### M1: motor, CLI ve test VM'i (14 Aralık 2026'da bitti)
+
+- Journal'lı transaction'lar, geri alma, çökme sonrası kurtarma, "onarım gerekli" ve "her şeyi olduğu gibi bırak", geçmiş, geri dönüş noktaları, sapma tespiti ve temizlik (spec 003). Geliştirici CLI'ı hepsini bir test kökünde çalıştırıyor. Her çağrıda çökme ve rastgele dizi testleri geçiyor.
+- Windows Sandbox'ın yerini Hyper-V test VM'i aldı (`tools/vm/`); M1'in bitiş koşulu orada kalıntısız koştu. M0 spike'larının hepsi (YASB MSI, standart kullanıcı UAC, Mica) `docs/research/` altında cevaplandı.
+
 ## Yapılacaklar
 
-### M1'in geri kalanı: motorun kendisi
+### M2 Paketler ve doğrulayıcı (sürüyor)
 
-- **Geliştirici CLI'ı:** `plan`, `apply`, `rollback`, `status`, `history`, `doctor`, `resolve`; hepsi JSON çıktılı.
-- **Testler:**
-  - her örnek plan için her sistem çağrısında çökme;
-  - değişmezleri korumak zorunda olan rastgele uygula / geri al / sapma / temizle dizileri;
-  - Sandbox'ta yazıp geri alan ve sıfır fark gösteren bir çalıştırma.
+- **Yapılan:** 9 adımın 1. ve 2.'si (spec 004): doğrulama raporu, manifest kuralları (MF), dosya kuralları (L1), üretilen durumlarla birlikte fixture test düzeni ve `winrice validate`. Sıradaki: L2 YAML.
+- **18 Aralık 2026 review'ları:** doğrulayıcı (8 bulgu), daha önce hiç review edilmemiş motor kodu (5 bulgu) ve tasarımın bütünü (mimari review, 13 bulgu). Koddaki bulguların hepsi düzeltildi. İş artık branch ve pull request üzerinden ilerliyor.
 
-### M0'da hâlâ açık olanlar (motoru değil, sonraki aşamaları besliyor)
+### M2.5 Çekirdek servis (M2 ile M3 arasında)
 
-- **YASB MSI davranışı:** kurma, yükseltme, düşürme, kaldırma ve geride kalanlar. Sandbox'ta çalışacak; YASB'ı orada indirmek için kullanıcının onayı gerekiyor.
-- **Standart (yönetici olmayan) bir kullanıcı için Windows izin istemi**, Sandbox'ta.
-- **Tauri'de Mica ve Acrylic pencere efektleri**, uygulama penceresi olunca.
-- **Yeni snapshot ile Sandbox temel koşusu.** Snapshot code review'da iyileştirildi ama Sandbox'ta henüz yeniden koşulmadı: 7 Aralık 2026'da Windows Sandbox açılmadı (hata 0x80070490). Önceliği yüksek: M1 kapanmadan önce çalışması gerekiyor, yukarıdaki iki Sandbox spike'ı da onu bekliyor. Önce yeniden başlatıp denenecek.
-- **OneDrive yer tutucuları.** Bunlar açılana kadar sadece bulutta duran dosyalar. WinRice birini indiremediğinde "bu dosya sadece OneDrive'da" diyor, ama henüz otomatik test yok. Gerçek OneDrive hesapla oturum açmayı gerektiriyor ve şu an geliştirme bilgisayarında istenmiyor. İleride OneDrive'sız bir yol var: OneDrive'ın kullandığı Windows API'siyle küçük, sadece test amaçlı bir bulut sağlayıcı yazıp Sandbox'ta çalıştırmak.
+- CLI'ın ve uygulamanın ortak kullandığı tek bir motor girişi (`winrice_core::app::Engine`); İngilizce cümleler yerine hata kodları; birden fazla thread'den güvenle kullanılabilen sistem katmanı ve ilerleme bildirimi; dar bir public API. Mimari review'dan geliyor (`docs/reviews/2026-12-18-architecture-review.md`).
+
+### Hâlâ açık
+
+- **OneDrive yer tutucuları.** Bunlar açılana kadar sadece bulutta duran dosyalar. WinRice birini indiremediğinde "bu dosya sadece OneDrive'da" diyor, ama henüz otomatik test yok. Gerçek OneDrive hesapla oturum açmayı gerektiriyor ve şu an geliştirme bilgisayarında istenmiyor.
+- **VM'de boş senaryo temel koşusu:** 18 Aralık'taki `noop` koşusu 43 satır Windows arka plan gürültüsü buldu; scriptin çıkış kodunun bir anlam taşıması için bunların izin listesine eklenmesi gerekiyor.
 
 ### Sonraki aşamalar
 
 | Aşama | Hedef |
 | :- | :- |
 | **M2** Paketler ve doğrulayıcı | Herhangi bir paketi okuyup tam olarak neyin kurulacağını söylemek. Her doğrulama kuralı için bir örnek paket. Ayrıştırıcılar fuzz testinden geçiyor. Doğrulama 200 ms'nin altında. |
+| **M2.5** Çekirdek servis | CLI ve uygulama için tek motor girişi, hata kodları, ilerleme bildirimi, dar bir API (mimari review, 18 Aralık 2026). |
 | **M3** Uçtan uca YASB | Yerel bir klasörden ilk gerçek tema uygulaması: YASB'ı durdur, yaz, başlat, sağlıklı mı kontrol et, değilse geri al. Ayrıca duvar kâğıdı, fontlar, YASB'ı MSI'ıyla yetki yükselterek kurmak ve komut onayı diyaloğu. |
 | **M4** İndirme ve linkler | GitHub linklerinden paketler, `winrice://` linkleri, plan olarak gösterilen paket güncellemeleri, depo ele geçirme (repo-jacking) kontrolleri. |
 | **M5** Uygulama | Her akış için Svelte arayüzü, Türkçe ve İngilizce, klavye ve ekran okuyucu desteği, 1,5 saniyenin altında soğuk başlangıç ve sahte arka uçla tarayıcı kipi. |
