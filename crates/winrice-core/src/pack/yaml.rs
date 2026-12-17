@@ -104,7 +104,21 @@ pub fn read(bytes: &[u8]) -> Result<Node, Vec<Problem>> {
     b.parser.set_input(text.as_bytes());
     match b.stream() {
         Ok(root) if b.problems.is_empty() => Ok(root),
-        _ => Err(b.problems),
+        Ok(_) => Err(b.problems),
+        Err(Stop) => {
+            // Every stop records why; this keeps a parser surprise from
+            // passing as a config with no findings.
+            if b.problems.is_empty() {
+                b.problems.push(problem(
+                    "L2-002",
+                    1,
+                    1,
+                    "",
+                    Some("unexpected event".to_owned()),
+                ));
+            }
+            Err(b.problems)
+        }
     }
 }
 
@@ -367,16 +381,18 @@ impl Build<'_> {
             let merge = matches!(&key_ev.data,
                 EventData::Scalar { value, style: ScalarStyle::Plain, tag: None, .. } if value == "<<");
             let (kl, kc) = (key_ev.line, key_ev.column);
-            let key = self.node(key_ev, depth + 1, path)?;
-            let name = match key.value {
-                _ if merge => {
-                    self.hit("L2-006", kl, kc, path);
-                    None
-                }
-                Value::Str(s) => Some(s),
-                _ => {
-                    self.hit("L2-008", kl, kc, path);
-                    None
+            let name = if merge {
+                // Counted, but not typed: a `<<` value is refused (L2-014).
+                self.count(kl, kc, path)?;
+                self.hit("L2-006", kl, kc, path);
+                None
+            } else {
+                match self.node(key_ev, depth + 1, path)?.value {
+                    Value::Str(s) => Some(s),
+                    _ => {
+                        self.hit("L2-008", kl, kc, path);
+                        None
+                    }
                 }
             };
             let child = match &name {
@@ -430,7 +446,8 @@ fn resolve(s: &str) -> Option<Value> {
     if is_null(s) {
         return Some(Value::Null);
     }
-    if is_timestamp(s) || s == "=" {
+    // `<<` (merge) and `=` (value) have no constructor in `safe_load`.
+    if is_timestamp(s) || s == "=" || s == "<<" {
         return None;
     }
     Some(Value::Str(s.to_owned()))
@@ -765,7 +782,7 @@ mod tests {
             ("1e5", Some(Str("1e5".into()))),
             ("1.0e5", Some(Str("1.0e5".into()))),
             ("1:30.5", Some(Float(90.5))),
-            ("<<", Some(Str("<<".into()))),
+            ("<<", None),
             ("#1e1e2e", Some(Str("#1e1e2e".into()))),
             ("12px", Some(Str("12px".into()))),
             (".inf", None),
@@ -834,6 +851,10 @@ mod tests {
         assert_eq!(rules("a: \"\\u0024ENV:HOME\"\n"), ["L2-013"]);
         assert_eq!(rules("$Env:x: 1\n"), ["L2-013"]);
         assert_eq!(rules("a: 2026-12-18\n"), ["L2-014"]);
+        // PyYAML tags a plain `<<` value as a merge, which `safe_load` can't
+        // build: YASB would not start (review of PR 4).
+        assert_eq!(rules("a: <<\n"), ["L2-014"]);
+        assert_eq!(rules("<<: 1\n"), ["L2-006"]);
     }
 
     #[test]
