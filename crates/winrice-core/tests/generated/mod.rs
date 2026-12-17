@@ -65,6 +65,28 @@ pub fn all() -> Vec<Generated> {
             expected: rejected_pack(&["L1-001"]),
         },
         Generated {
+            name: "l1-001-linked-manifest",
+            tree: {
+                let mut t = pack(Vec::new());
+                t.entries.retain(|e| e.path != "winrice.json");
+                t.entries.push(entry("winrice.json", EntryKind::Link));
+                t
+            },
+            expected: rejected_pack(&["L1-001"]),
+        },
+        Generated {
+            name: "mf-002-bom-is-fine",
+            tree: {
+                let mut t = pack(Vec::new());
+                if let Some(e) = t.entries.iter_mut().find(|e| e.path == "winrice.json") {
+                    e.bytes = [b"\xEF\xBB\xBF".as_slice(), MANIFEST.as_bytes()].concat();
+                }
+                t
+            },
+            expected: json!({ "pack": "ok", "findings": [], "components": {
+                "bar": { "verdict": "ok", "findings": [] } } }),
+        },
+        Generated {
             name: "l1-001-junction-in-ignored-folder",
             tree: pack(vec![entry("docs", EntryKind::Link)]),
             expected: rejected_pack(&["L1-001"]),
@@ -94,8 +116,10 @@ pub fn all() -> Vec<Generated> {
         Generated {
             name: "l1-003-case-collision",
             tree: pack(vec![file("components/bar/Styles.css", STYLES)]),
-            // Also a file the yasb root doesn't allow.
-            expected: json!({ "pack": "rejected", "findings": ["L1-003"], "components": {} }),
+            // `Styles.css` sorts first and stays placed, where the yasb root
+            // doesn't allow it; `styles.css` is the colliding name.
+            expected: json!({ "pack": "rejected", "findings": ["L1-003"],
+                "components": { "bar": { "findings": ["L1-004@Styles.css"] } } }),
         },
         Generated {
             name: "l1-003-too-deep",

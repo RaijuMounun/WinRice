@@ -58,6 +58,16 @@ fn pack(rule: &'static str) -> Finding {
 /// typed (later layers need its component list); pack-level rule failures
 /// are in `out` and reject the pack even when a manifest is returned.
 pub fn check(tree: &PackTree, ctx: &Context, out: &mut Builder) -> Option<Manifest> {
+    // A linked manifest is a link (L1-001), not a missing file.
+    if tree
+        .entries
+        .iter()
+        .any(|e| e.kind == EntryKind::Link && e.path == FILE)
+    {
+        out.push(Finding::new("L1-001", Severity::Error).path(FILE));
+        return None;
+    }
+
     // MF-001: the manifest exists; otherwise maybe a collection.
     let Some(entry) = tree.file(FILE) else {
         out.collection = collection(tree);
@@ -295,8 +305,13 @@ fn check_tool(c: &Component, ctx: &Context, out: &mut Builder) {
         return;
     };
     if !req.matches(&ctx.yasb_pin) {
-        // A range only for YASB 3 and later: "not supported yet".
-        let newer = req.matches(&semver::Version::new(3, 0, 0));
+        // A range only for YASB 3 and later: "not supported yet". A range that
+        // still allows some 2.x (`>=2.1.0`) just excludes the pin.
+        let newer = !req.matches(&semver::Version::new(2, u64::MAX, u64::MAX))
+            && req
+                .comparators
+                .iter()
+                .any(|c| c.major >= 3 && !matches!(c.op, semver::Op::Less | semver::Op::LessEq));
         out.push(
             f().arg("reason", if newer { "not_yet" } else { "excludes_pin" })
                 .arg("range", &tool.version)
@@ -354,4 +369,35 @@ fn known_license(l: &str) -> bool {
         "0BSD",
     ];
     IDS.contains(&l) || l.starts_with("LicenseRef-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(range: &str) -> Option<String> {
+        let c = Component {
+            id: "bar".into(),
+            slot: "yasb".into(),
+            name: BTreeMap::new(),
+            tool: Some(Tool {
+                name: "yasb".into(),
+                version: range.into(),
+            }),
+            path: "components/bar".into(),
+            fonts: Vec::new(),
+        };
+        let mut out = Builder::default();
+        check_tool(&c, &Context::current(), &mut out);
+        out.findings.first().map(|f| f.args["reason"].clone())
+    }
+
+    #[test]
+    fn mf_008_reasons() {
+        assert_eq!(reason(">=2.0.0, <3.0.0"), None);
+        assert_eq!(reason(">=3.0.0").as_deref(), Some("not_yet"));
+        assert_eq!(reason("^3.1").as_deref(), Some("not_yet"));
+        assert_eq!(reason(">=2.1.0").as_deref(), Some("excludes_pin"));
+        assert_eq!(reason("<2.0.0").as_deref(), Some("excludes_pin"));
+    }
 }

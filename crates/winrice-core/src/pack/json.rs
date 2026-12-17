@@ -7,8 +7,10 @@ use serde_json::{Map, Number, Value};
 use std::fmt;
 
 /// Parses JSON into a [`Value`], failing on a duplicate key with the
-/// position `serde_json` reports.
+/// position `serde_json` reports. A leading UTF-8 BOM is skipped (RFC 8259
+/// §8.1 allows it; Windows PowerShell 5.1 writes one).
 pub fn parse_strict(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     serde_json::from_slice::<Strict>(bytes).map(|s| s.0)
 }
 
@@ -85,6 +87,12 @@ mod tests {
     #[test]
     fn nested_duplicates_fail_too() {
         assert!(parse_strict(br#"{"x": [{"b": 1, "b": 1}]}"#).is_err());
+    }
+
+    #[test]
+    fn a_bom_is_skipped() {
+        let v = parse_strict(b"\xEF\xBB\xBF{\"a\": 1}").expect("bom");
+        assert_eq!(v["a"], 1);
     }
 
     #[test]

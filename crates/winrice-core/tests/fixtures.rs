@@ -127,8 +127,14 @@ fn check(expected: &Value, report: &Report) -> Vec<String> {
     }
     let want_components: BTreeMap<String, Value> =
         serde_json::from_value(expected["components"].clone()).unwrap();
+    // Listed components (the pack is ok) carry a verdict; a rejected pack lists
+    // none, and its expected components give findings only.
     let got_ids: BTreeSet<&str> = report.components.iter().map(|c| c.id.as_str()).collect();
-    let want_ids: BTreeSet<&str> = want_components.keys().map(String::as_str).collect();
+    let want_ids: BTreeSet<&str> = want_components
+        .iter()
+        .filter(|(_, w)| w.get("verdict").is_some())
+        .map(|(id, _)| id.as_str())
+        .collect();
     if got_ids != want_ids {
         problems.push(format!("components {got_ids:?}, expected {want_ids:?}"));
     }
@@ -143,10 +149,23 @@ fn check(expected: &Value, report: &Report) -> Vec<String> {
                 c.id, want["verdict"]
             ));
         }
-        let got = sorted(report.findings_of(Some(&c.id)).map(key));
-        let want = strings(&want["findings"]);
-        if got != want {
-            problems.push(format!("{}: findings {got:?}, expected {want:?}", c.id));
+    }
+    // Component findings are compared whether or not the component is listed.
+    let mut got: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for f in &report.findings {
+        if let Some(id) = &f.component {
+            got.entry(id.clone()).or_default().push(key(f));
+        }
+    }
+    let ids: BTreeSet<String> = got.keys().chain(want_components.keys()).cloned().collect();
+    for id in ids {
+        let g = sorted(got.remove(&id).unwrap_or_default());
+        let w = want_components
+            .get(&id)
+            .map(|w| strings(&w["findings"]))
+            .unwrap_or_default();
+        if g != w {
+            problems.push(format!("{id}: findings {g:?}, expected {w:?}"));
         }
     }
     problems

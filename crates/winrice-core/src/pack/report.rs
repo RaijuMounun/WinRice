@@ -117,7 +117,8 @@ pub struct Report {
     /// For a collection (MF-001): the subfolders that hold a pack.
     pub collection: Vec<String>,
     pub components: Vec<ComponentReport>,
-    /// Sorted by component, file, line, column, rule; at most
+    /// Sorted by component, file, line, column, rule (then path and args,
+    /// so the order never depends on the order of the entries); at most
     /// [`MAX_FINDINGS`].
     pub findings: Vec<Finding>,
 }
@@ -178,13 +179,24 @@ impl Builder {
             _ => Vec::new(),
         };
         self.findings.sort_by(|a, b| {
-            (&a.component, &a.file, a.line, a.column, a.rule).cmp(&(
-                &b.component,
-                &b.file,
-                b.line,
-                b.column,
-                b.rule,
-            ))
+            (
+                &a.component,
+                &a.file,
+                a.line,
+                a.column,
+                a.rule,
+                &a.path,
+                &a.args,
+            )
+                .cmp(&(
+                    &b.component,
+                    &b.file,
+                    b.line,
+                    b.column,
+                    b.rule,
+                    &b.path,
+                    &b.args,
+                ))
         });
         if self.findings.len() > MAX_FINDINGS {
             let cut = self.findings.len() - MAX_FINDINGS;

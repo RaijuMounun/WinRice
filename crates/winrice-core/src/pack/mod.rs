@@ -11,6 +11,7 @@ mod manifest;
 mod report;
 mod tree;
 
+pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
 pub use report::{ComponentReport, Finding, PackVerdict, Report, Severity, Verdict};
 pub use tree::{Entry, EntryKind, PackTree};

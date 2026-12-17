@@ -20,6 +20,15 @@ pub fn run(dir: &Path, component: Option<&str>, json: bool) -> ExitCode {
     };
     let mut report = pack::validate(&tree, &Context::current());
     if let Some(id) = component {
+        if report.pack == PackVerdict::Ok && !report.components.iter().any(|c| c.id == id) {
+            let e = format!("no component `{id}` in this pack");
+            if json {
+                println!("{}", json!({ "format_version": 1, "error": e }));
+            } else {
+                eprintln!("winrice: {e}");
+            }
+            return ExitCode::FAILURE;
+        }
         report.components.retain(|c| c.id == id);
         report
             .findings
@@ -120,10 +129,11 @@ fn read_tree(root: &Path) -> Result<PackTree, String> {
                 stack.push(p);
             } else {
                 // Files outside `preview/` and `components/` are ignored (L1-012):
-                // listed, never read.
+                // listed, never read. Others are read up to one byte past the
+                // largest file limit, so a huge file is an L1-007, not a huge read.
                 let laid_out = rel.starts_with("preview/") || rel.starts_with("components/");
                 let bytes = if laid_out || !rel.contains('/') {
-                    std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?
+                    read_capped(&p).map_err(|e| format!("{}: {e}", p.display()))?
                 } else {
                     Vec::new()
                 };
@@ -149,4 +159,12 @@ fn is_link(m: &std::fs::Metadata) -> bool {
 #[cfg(not(windows))]
 fn is_link(m: &std::fs::Metadata) -> bool {
     m.file_type().is_symlink()
+}
+
+fn read_capped(p: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let cap = u64::try_from(pack::MAX_FILE_BYTES).unwrap_or(u64::MAX) + 1;
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)?.take(cap).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }

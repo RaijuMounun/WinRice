@@ -181,7 +181,7 @@ Shown only when L4 found commands. Progressive disclosure (decisions: consent wo
 
 ## 9. Versioning of the format
 
-- `schema_version` is an integer. WinRice refuses packs with a higher version than it knows and says "update WinRice".
+- `schema_version` is an integer. WinRice refuses packs with a higher version than it knows. The message depends on the update check (ADR 0008): an update is available: "this pack needs a newer WinRice" with an Update button; WinRice is up to date: "no WinRice release knows this format (format N); the pack may be broken, ask its author"; the check is off or failed: "this pack uses format N, this WinRice reads up to 1; check for updates". It never promises an update it hasn't seen (user, 2026-12-18).
 - A YASB 3.x component uses the same manifest with `"tool": {"name": "yasb", "version": ">=3.0.0"}` and its own files; it is handled by a separate adapter. v1 reports "not supported yet".
 
 ## 10. Resolved questions (user, 2026-12-02)

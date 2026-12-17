@@ -23,6 +23,10 @@ const MAX_PACK_FILES: usize = 1_000;
 const MAX_PATH_CHARS: usize = 200;
 const MAX_DEPTH: usize = 6;
 
+/// The largest per-file limit (L1-007). A caller may stop reading a file one
+/// byte past it: L1-007 fires the same way.
+pub const MAX_FILE_BYTES: usize = MAX_WALLPAPER;
+
 const ROOT_FILES: &[&str] = &[
     "winrice.json",
     "README.md",
@@ -261,7 +265,7 @@ fn names<'a>(tree: &'a PackTree, out: &mut Builder) -> BTreeSet<&'a str> {
             );
             bad.insert(e.path.as_str());
         }
-        let folded = e.path.to_lowercase();
+        let folded = fold(&e.path);
         if let Some(first) = seen.get(&folded) {
             if *first != e.path {
                 out.push(
@@ -345,6 +349,20 @@ fn reserved(segment: &str) -> bool {
         && matches!(tail[0], '0'..='9' | '¹' | '²' | '³')
 }
 
+/// Folds a path the way NTFS compares names: each character upper-cased on
+/// its own (simple mapping), so `σ` and `ς` collide as they do on disk.
+fn fold(path: &str) -> String {
+    path.chars()
+        .map(|c| {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 /// Lower-case extension, or empty.
 fn ext(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -423,6 +441,13 @@ mod tests {
         assert_eq!(traversal("C:/x"), Some("drive"));
         assert_eq!(traversal("a\\b"), Some("backslash"));
         assert_eq!(traversal("components/bar/config.yaml"), None);
+    }
+
+    #[test]
+    fn case_folding_matches_ntfs() {
+        assert_eq!(fold("a/σ.png"), fold("A/ς.PNG"));
+        assert_eq!(fold("Styles.css"), fold("styles.css"));
+        assert_ne!(fold("ß"), fold("ss"));
     }
 
     #[test]

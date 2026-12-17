@@ -86,7 +86,7 @@ Not a layer of spec 001 §6; it runs first because everything else needs the com
 | MF-001 | `winrice.json` exists at the pack root. A folder without one but with subfolders that have one is a collection (spec 001 §4.2): the report lists the subpaths instead. | error (pack) | `mf-001-missing`, `mf-001-collection` |
 | MF-002 | Valid UTF-8 JSON, at most 64 KiB, no duplicate keys | error (pack) | `mf-002-duplicate-key` |
 | MF-003 | Matches WinRice's published pack-v1 JSON Schema: required fields, types, no unknown keys except `$schema` | error (pack) | `mf-003-unknown-key` |
-| MF-004 | `schema_version` is 1; higher says "update WinRice" (spec 001 §9) | error (pack) | `mf-004-newer-schema` |
+| MF-004 | `schema_version` is 1; higher is refused with args `schema_version` and `supported`, and the UI words it by the update check (spec 001 §9) | error (pack) | `mf-004-newer-schema` |
 | MF-005 | `name` (and `description`, when present) has `en`; language keys look like `en`, `tr`, `pt-BR`; name ≤ 80 characters, description ≤ 500 | error (pack) | `mf-005-no-en` |
 | MF-006 | Component `id` matches `^[a-z0-9-]{1,32}$` and is unique | error (pack) | `mf-006-duplicate-id` |
 | MF-007 | `slot` is `yasb` or `wallpaper` | error | `mf-007-unknown-slot` |
