@@ -492,6 +492,16 @@ fn undo(sys: Sys<'_>, store: &BlobStore<'_>, s: &Step, txn: i64, idx: usize) -> 
                 found,
             });
         }
+        // Changed into something unreadable meanwhile: still the user's
+        // change, kept like any conflict (spec 003 §7, review finding 2,
+        // 2026-12-18).
+        Err(e @ (EngineError::TooLarge { .. } | EngineError::Sys(SysError::LinkRefused))) => {
+            return Err(EngineError::Conflict {
+                key: s.key.to_string(),
+                expected: s.after.to_db(),
+                found: e.to_string(),
+            });
+        }
         Err(e) => return Err(e),
     };
     if now == s.before {

@@ -520,3 +520,36 @@ fn recover_keeps_the_backup_a_half_done_replace_needs() {
     }
     assert!(crashed_in_undo > 0, "some crash fell after the ledger row");
 }
+
+/// Review finding 2 (2026-12-18): a resource the user changed into something
+/// the engine can't read (a file over the size limit, a junction on the way)
+/// is a conflict like any other: kept and recorded, never "needs repair".
+#[test]
+fn an_unreadable_change_made_meanwhile_is_kept() {
+    let (calls, replace_at) = calls_of_apply("replace C:\\U\\ROAMING\\YASB\\CONFIG.YAML");
+    assert!(replace_at < calls);
+    let too_large = |w: &World| {
+        w.fake.put_file(
+            r"C:\u\roaming\yasb\config.yaml",
+            &vec![b'x'; 17 * 1024 * 1024],
+        );
+    };
+    let linked = |w: &World| w.fake.put_link(r"C:\u\roaming\yasb");
+    for (name, change) in [
+        ("too large", &too_large as &dyn Fn(&World)),
+        ("link", &linked),
+    ] {
+        let (w, mut conn) = crashed_world(replace_at, CrashPoint::AfterEffect);
+        let store = w.store();
+        change(&w);
+        let r = recover(&mut conn, w.sys(), &store).expect("recover");
+        let Recovery::RolledBack {
+            drift_seq: Some(seq),
+            ..
+        } = r
+        else {
+            panic!("{name}: {r:?}");
+        };
+        assert_eq!(active(&conn), Some(seq), "{name}: recorded as kept");
+    }
+}
