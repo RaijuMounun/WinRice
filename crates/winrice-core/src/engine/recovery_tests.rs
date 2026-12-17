@@ -433,3 +433,90 @@ fn needs_repair_lists_only_what_needs_repair() {
         .expect("step");
     assert_eq!(config_reason, None);
 }
+
+/// Review finding 1 (2026-12-18): with the forward backup held open, the
+/// rollback lists it in the app ledger. If the undo's replace is then cut in
+/// half by a crash, start-up must not delete that backup before the rollback
+/// uses it: `config.yaml` comes back, nothing is recorded as the user's change.
+#[test]
+fn recover_keeps_the_backup_a_half_done_replace_needs() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let faults = |w: &World| {
+        // The undo's replace stops between its two renames.
+        w.fake.inject_after(
+            CONFIG,
+            FaultOn::Write,
+            SysError::ReplaceIncomplete,
+            1,
+            Some(1),
+        );
+        w.fake.inject_after(
+            r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old",
+            FaultOn::Write,
+            SysError::SharingViolation,
+            1,
+            None,
+        );
+        w.fake.inject(
+            &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+            FaultOn::Write,
+            SysError::AccessDenied,
+            Some(1),
+        );
+    };
+    let calls = {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        let start = w.fake.calls();
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        w.fake.calls() - start
+    };
+    let mut crashed_in_undo = 0;
+    for n in 1..=calls {
+        for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+            let at = format!("call {n} {point:?}");
+            let w = World::new();
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            let mut conn = db::open_in_memory().expect("db");
+            faults(&w);
+            w.fake.crash_at(n, point);
+            let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            if !w.fake.has_crashed() {
+                continue;
+            }
+            w.fake.restart();
+            w.fake.clear_faults();
+            let ledger: i64 = conn
+                .query_row("SELECT count(*) FROM app_ledger", [], |r| r.get(0))
+                .expect("count");
+            if ledger > 0 {
+                crashed_in_undo += 1;
+            }
+            let result = recover(&mut conn, w.sys(), &store).expect("recover");
+            if matches!(result, Recovery::Clean) {
+                continue; // crashed before the transaction opened or after it closed
+            }
+            assert!(
+                matches!(
+                    result,
+                    Recovery::RolledBack {
+                        drift_seq: None,
+                        ..
+                    }
+                ),
+                "{at}: {result:?}"
+            );
+            assert_eq!(
+                w.fake.read(Path::new(CONFIG)),
+                Ok(b"old config".to_vec()),
+                "{at}: config.yaml is back"
+            );
+            assert_eq!(active(&conn), None, "{at}: no kept changes");
+        }
+    }
+    assert!(crashed_in_undo > 0, "some crash fell after the ledger row");
+}

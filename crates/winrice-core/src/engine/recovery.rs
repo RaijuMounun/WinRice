@@ -177,6 +177,7 @@ pub fn keep_as_is(
 /// Deletes temp files that an earlier run had to leave (held open then).
 /// Part of [`recover`]; on its own before [`keep_as_is`].
 pub fn retry_ledger_temps(conn: &Connection, sys: Sys<'_>) -> EngineResult<()> {
+    let open = open_transaction(conn)?;
     let items: Vec<(String, String)> = {
         let mut q = conn.prepare("SELECT item, data FROM app_ledger WHERE kind = ?1")?;
         q.query_map([LEDGER_TEMP_KIND], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -192,6 +193,12 @@ pub fn retry_ledger_temps(conn: &Connection, sys: Sys<'_>) -> EngineResult<()> {
             // (review finding 10). The row stays for a later look.
             continue;
         };
+        // The open transaction's own temp files may be the only copy of a
+        // half-done replace's old content; its rollback repairs first and
+        // deletes them itself (review finding 1, 2026-12-18).
+        if open == Some(txn) {
+            continue;
+        }
         match step::clean_temps(sys, &key, txn, idx) {
             Ok(()) => {
                 conn.execute("DELETE FROM app_ledger WHERE item = ?1", params![item])?;
