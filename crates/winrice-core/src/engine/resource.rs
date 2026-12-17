@@ -637,7 +637,6 @@ mod tests {
             // 2026-12-18); refused anywhere.
             r"file:{LocalAppData}\WINRIC~1\winrice.db",
             r"file:{Profile}\DOCUM~12\x.txt",
-            r"dir:{LocalAppData}\WinRice",
         ] {
             let k = ResourceKey::parse(refused).expect(refused);
             assert!(

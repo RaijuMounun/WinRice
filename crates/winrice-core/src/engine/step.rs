@@ -237,18 +237,24 @@ fn write_file(
 /// Such a backup is the evidence; a file the user deleted leaves none and
 /// stays deleted. Puts `before` back from the store and returns `true`.
 ///
-/// `cut_off` says the step may have stopped inside its own forward replace
-/// (it is not marked done). A done step's forward replace finished, so a
-/// forward backup left over (held open then) proves nothing there; only the
-/// undo pass's backup counts (review finding 3, 2026-12-18).
+/// `status` is the step's journal status, and says which replace may have
+/// been cut off: `todo`, its forward replace (or an earlier attempt's undo);
+/// `done`, only its undo; `undone`, none, both finished. A backup a finished
+/// replace left (held open then) proves nothing (review finding 3,
+/// 2026-12-18).
 pub fn repair_half_replace(
     sys: Sys<'_>,
     store: &BlobStore<'_>,
     step: &Step,
     txn: i64,
     idx: usize,
-    cut_off: bool,
+    status: &str,
 ) -> EngineResult<bool> {
+    let (forward_possible, undo_possible) = match status {
+        "todo" => (true, true),
+        "done" => (false, true),
+        _ => return Ok(false),
+    };
     let (ResourceState::File { hash: before, .. }, ResourceState::File { hash: after, .. }) =
         (&step.before, &step.after)
     else {
@@ -272,9 +278,9 @@ pub fn repair_half_replace(
             Err(e) => Err(e.into()),
         }
     };
-    let pass = if cut_off && holds(Pass::Forward, before)? {
+    let pass = if forward_possible && holds(Pass::Forward, before)? {
         Pass::Forward
-    } else if holds(Pass::Undo, after)? {
+    } else if undo_possible && holds(Pass::Undo, after)? {
         Pass::Undo
     } else {
         return Ok(false);

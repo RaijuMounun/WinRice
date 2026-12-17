@@ -602,3 +602,75 @@ fn a_held_backup_does_not_undo_the_users_deletion() {
     );
     assert!(w.fake.file(CONFIG).is_none(), "the deletion is kept");
 }
+
+/// Review of the fix for finding 3: once a step is undone, its replace and
+/// its undo both finished, so no leftover backup is evidence of anything. A
+/// crash later in the rollback, then the user deleting the file: kept.
+#[test]
+fn leftover_backups_of_an_undone_step_prove_nothing() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let faults = |w: &World| {
+        for backup in [".config.yaml.wr-1-2.old", ".config.yaml.wr-1-2u.old"] {
+            w.fake.inject_after(
+                &format!(r"C:\u\roaming\yasb\{backup}"),
+                FaultOn::Write,
+                SysError::SharingViolation,
+                1,
+                None,
+            );
+        }
+        w.fake.inject(
+            &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+            FaultOn::Write,
+            SysError::AccessDenied,
+            Some(1),
+        );
+    };
+    let calls = {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        let start = w.fake.calls();
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        w.fake.calls() - start
+    };
+    let mut checked = 0;
+    for n in 1..=calls {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        w.fake.crash_at(n, CrashPoint::AfterEffect);
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        if !w.fake.has_crashed() {
+            continue;
+        }
+        w.fake.restart();
+        w.fake.clear_faults();
+        let undone: bool = conn
+            .query_row(
+                "SELECT count(*) FROM journal_steps s JOIN journal j USING (txn)
+                 WHERE j.status = 'pending' AND s.status = 'undone' AND s.resource_key LIKE '%config.yaml'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .expect("query")
+            > 0;
+        if !undone || w.fake.file(CONFIG).is_none() {
+            continue;
+        }
+        checked += 1;
+        w.fake
+            .remove_file(Path::new(CONFIG))
+            .expect("the user deletes it");
+        let r = recover(&mut conn, w.sys(), &store).expect("recover");
+        assert!(
+            w.fake.file(CONFIG).is_none(),
+            "call {n}: kept deleted ({r:?})"
+        );
+    }
+    assert!(checked > 0, "some crash fell after the undo of config.yaml");
+}
