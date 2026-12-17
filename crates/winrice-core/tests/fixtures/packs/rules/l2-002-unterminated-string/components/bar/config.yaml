@@ -1,0 +1,3 @@
+widgets:
+  clock:
+    type: "yasb.clock.ClockWidget

@@ -23,6 +23,13 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: M2 step 3a, L2 YAML; deprecated keys move to step 3b
+- **Built:** `pack::yaml` reads each YASB component's `config.yaml` into a typed tree and runs L2-001 to L2-014 (spec 004 §5.3), each with a fixture and unit tests; the plain-scalar typing is PyYAML 6.0.3's resolver written out by hand (no regex crate), one test case per pattern branch.
+- **`libyaml-safer` is vendored** in `vendor/libyaml-safer` (0.3.0, MIT) with the surrogate-pair patch, wired through `[patch.crates-io]` and excluded from the workspace; `PATCHES.md` says what changed and when to drop the copy. Vendoring was chosen over a git fork: the patch is reviewed in this repo's PRs and builds offline.
+- **My calls inside the spec:** a plain `=` is refused under L2-014 (PyYAML types it as `tag:yaml.org,2002:value`, which `safe_load` can't build, so YASB would fail to start); a NUL in `config.yaml` also fires L1-009 (the file's content isn't text), which is right, so the fixture expects both.
+- **Step 3 split in two PRs:** DP-001 needs YASB's `deprecation.py` registry for v2.0.9, whose entries are scoped to pydantic models (`BarBlurEffect.acrylic`), so it is applied together with L3's model paths: step 3b, right before or with L3.
+- **Not checked yet:** the 73 gallery themes against this code (the spike checked the parser and patch idea, not this module). That is the parser-differential corpus of M2's last step.
+
 ## 2026-12-18: One shared module for Windows name rules (`winname`)
 - **Architecture review finding 5, done:** `winrice_core::winname` (pure) now holds the case folding with Windows' own upcase table, the device names, the segment rules and the 8.3 short-name shape. The engine's key checks and the validator's L1 checks both use it; `sys::fold_case` is a re-export.
 - **The engine refused too little:** it accepted `COM0`, `LPT0` and the superscript forms (`COM¹`), which open devices too; a test that failed first shows it now refuses them.

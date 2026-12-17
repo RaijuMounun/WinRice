@@ -1,0 +1,3 @@
+a: &a [lol, lol]
+b: &b [*a, *a]
+c: [*b, *b]

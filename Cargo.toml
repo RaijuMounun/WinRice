@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/winrice-core", "crates/winrice-cli", "src-tauri"]
+# Vendored third-party crates are dependencies, not members (vendor/*/PATCHES.md).
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,3 +29,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# libyaml-safer with WinRice's surrogate-pair patch (ADR 0010 §2, vendor/libyaml-safer/PATCHES.md).
+[patch.crates-io]
+libyaml-safer = { path = "vendor/libyaml-safer" }

@@ -10,6 +10,7 @@ mod json;
 mod manifest;
 mod report;
 mod tree;
+mod yaml;
 
 pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
@@ -54,7 +55,9 @@ impl Context {
 pub const RULES: &[&str] = &[
     "MF-001", "MF-002", "MF-003", "MF-004", "MF-005", "MF-006", "MF-007", "MF-008", "MF-009",
     "MF-010", "MF-011", "MF-012", "L1-001", "L1-002", "L1-003", "L1-004", "L1-005", "L1-006",
-    "L1-007", "L1-008", "L1-009", "L1-011", "L1-012",
+    "L1-007", "L1-008", "L1-009", "L1-011", "L1-012", "L2-001", "L2-002", "L2-003", "L2-004",
+    "L2-005", "L2-006", "L2-007", "L2-008", "L2-009", "L2-010", "L2-011", "L2-012", "L2-013",
+    "L2-014",
 ];
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
@@ -64,6 +67,7 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     let manifest = manifest::check(tree, ctx, &mut out);
     if let Some(m) = &manifest {
         files::check(tree, m, &mut out);
+        let _configs = yaml::check(tree, m, &mut out); // L3 reads these (M2 step 4)
     }
     out.finish(manifest.as_ref())
 }

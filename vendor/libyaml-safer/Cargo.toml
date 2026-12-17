@@ -1,0 +1,15 @@
+# Vendored copy of libyaml-safer 0.3.0 (MIT, https://github.com/simonask/libyaml-safer)
+# with one patch: UTF-16 surrogate-pair escapes (ADR 0010 §2). See PATCHES.md.
+[package]
+name = "libyaml-safer"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.64"
+authors = ["Simon Ask Ulsnes <simon@ulsnes.dk>"]
+description = "Safer libyaml port, based on unsafe-libyaml (vendored by WinRice with a surrogate-pair patch)"
+license = "MIT"
+repository = "https://github.com/simonask/libyaml-safer"
+publish = false
+
+[lib]
+path = "src/lib.rs"
