@@ -23,7 +23,14 @@ if (Test-Path -LiteralPath $setup) { & $setup }
 "settling for $SettleSeconds s" | Set-Content -LiteralPath "$out\progress.txt"
 Start-Sleep -Seconds $SettleSeconds
 & "$here\Snapshot.ps1" -OutFile "$out\before.tsv"
-& "$here\scenarios\$Scenario.ps1"
+# A failing scenario still gets its after-snapshot, diff and done.txt, so its
+# log and residue reach the host (review 2026-12-18 #5).
+$scenarioResult = 'ok'
+try { & "$here\scenarios\$Scenario.ps1" }
+catch {
+    $scenarioResult = 'failed'
+    "$_" | Set-Content -LiteralPath "$out\scenario-error.txt"
+}
 & "$here\Snapshot.ps1" -OutFile "$out\after.tsv"
 & "$here\Compare-Snapshot.ps1" -Before "$out\before.tsv" -After "$out\after.tsv" -Report "$out\residue.txt"
-"exit=$LASTEXITCODE" | Set-Content -LiteralPath "$out\done.txt"
+"exit=$LASTEXITCODE scenario=$scenarioResult" | Set-Content -LiteralPath "$out\done.txt"

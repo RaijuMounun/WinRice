@@ -10,7 +10,7 @@ Since 2026-12-10 it runs in the Hyper-V test VM (`tools/vm/`), because Windows S
 
 - It runs on the host as a member of Hyper-V Administrators; no elevation is needed.
 - It restores the `ready` checkpoint, copies this folder (without `results\`) to `C:\harness` in the VM, and runs `Run-Scenario.ps1` there over PowerShell Direct as `tester`.
-- It copies the results back to `results\<scenario>-<time>\` (git-ignored): `before.tsv`, `after.tsv`, `residue.txt` (empty means clean) and `done.txt`.
+- It copies the results back to `results\<scenario>-<time>\` (git-ignored): `before.tsv`, `after.tsv`, `residue.txt` (empty means clean), `done.txt` (`exit=0 scenario=ok` for a clean run) and, if the scenario threw, `scenario-error.txt`. The VM runner brings the results back after a failure too and exits 1 unless the run was clean.
 - A no-op run takes about 5 minutes.
 - `tools\vm\New-TestVm.ps1` creates the VM. `tools\vm\Prepare-TestVm.ps1` makes the `ready` checkpoint from `clean`: it turns off automatic Store and Windows updates and leaves the VM idle until first-logon work is done.
 

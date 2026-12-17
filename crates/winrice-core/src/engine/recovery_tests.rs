@@ -433,3 +433,244 @@ fn needs_repair_lists_only_what_needs_repair() {
         .expect("step");
     assert_eq!(config_reason, None);
 }
+
+/// Review finding 1 (2026-12-18): with the forward backup held open, the
+/// rollback lists it in the app ledger. If the undo's replace is then cut in
+/// half by a crash, start-up must not delete that backup before the rollback
+/// uses it: `config.yaml` comes back, nothing is recorded as the user's change.
+#[test]
+fn recover_keeps_the_backup_a_half_done_replace_needs() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let faults = |w: &World| {
+        // The undo's replace stops between its two renames.
+        w.fake.inject_after(
+            CONFIG,
+            FaultOn::Write,
+            SysError::ReplaceIncomplete,
+            1,
+            Some(1),
+        );
+        w.fake.inject_after(
+            r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old",
+            FaultOn::Write,
+            SysError::SharingViolation,
+            1,
+            None,
+        );
+        w.fake.inject(
+            &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+            FaultOn::Write,
+            SysError::AccessDenied,
+            Some(1),
+        );
+    };
+    let calls = {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        let start = w.fake.calls();
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        w.fake.calls() - start
+    };
+    let mut crashed_in_undo = 0;
+    for n in 1..=calls {
+        for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+            let at = format!("call {n} {point:?}");
+            let w = World::new();
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            let mut conn = db::open_in_memory().expect("db");
+            faults(&w);
+            w.fake.crash_at(n, point);
+            let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            if !w.fake.has_crashed() {
+                continue;
+            }
+            w.fake.restart();
+            w.fake.clear_faults();
+            let ledger: i64 = conn
+                .query_row("SELECT count(*) FROM app_ledger", [], |r| r.get(0))
+                .expect("count");
+            if ledger > 0 {
+                crashed_in_undo += 1;
+            }
+            let result = recover(&mut conn, w.sys(), &store).expect("recover");
+            if matches!(result, Recovery::Clean) {
+                continue; // crashed before the transaction opened or after it closed
+            }
+            assert!(
+                matches!(
+                    result,
+                    Recovery::RolledBack {
+                        drift_seq: None,
+                        ..
+                    }
+                ),
+                "{at}: {result:?}"
+            );
+            assert_eq!(
+                w.fake.read(Path::new(CONFIG)),
+                Ok(b"old config".to_vec()),
+                "{at}: config.yaml is back"
+            );
+            assert_eq!(active(&conn), None, "{at}: no kept changes");
+        }
+    }
+    assert!(crashed_in_undo > 0, "some crash fell after the ledger row");
+}
+
+/// Review finding 2 (2026-12-18): a resource the user changed into something
+/// the engine can't read (a file over the size limit, a junction on the way)
+/// is a conflict like any other: kept and recorded, never "needs repair".
+#[test]
+fn an_unreadable_change_made_meanwhile_is_kept() {
+    let (calls, replace_at) = calls_of_apply("replace C:\\U\\ROAMING\\YASB\\CONFIG.YAML");
+    assert!(replace_at < calls);
+    let too_large = |w: &World| {
+        w.fake.put_file(
+            r"C:\u\roaming\yasb\config.yaml",
+            &vec![b'x'; 17 * 1024 * 1024],
+        );
+    };
+    let linked = |w: &World| w.fake.put_link(r"C:\u\roaming\yasb");
+    for (name, change) in [
+        ("too large", &too_large as &dyn Fn(&World)),
+        ("link", &linked),
+    ] {
+        let (w, mut conn) = crashed_world(replace_at, CrashPoint::AfterEffect);
+        let store = w.store();
+        change(&w);
+        let r = recover(&mut conn, w.sys(), &store).expect("recover");
+        let Recovery::RolledBack {
+            drift_seq: Some(seq),
+            ..
+        } = r
+        else {
+            panic!("{name}: {r:?}");
+        };
+        assert_eq!(active(&conn), Some(seq), "{name}: recorded as kept");
+    }
+}
+
+/// Review finding 3 (2026-12-18): a forward backup left behind because it was
+/// held open is no proof of a half-done replace once the step is done. If
+/// the user deletes the file before recovery, the deletion is kept.
+#[test]
+fn a_held_backup_does_not_undo_the_users_deletion() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let (_, yasb_at) = calls_of_apply("set_value");
+    let w = World::new();
+    let mut conn = db::open_in_memory().expect("db");
+    {
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        w.fake.inject_after(
+            r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old",
+            FaultOn::Write,
+            SysError::SharingViolation,
+            1,
+            None,
+        );
+        w.fake.crash_at(yasb_at, CrashPoint::BeforeEffect);
+        let r = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        assert!(r.is_err() && w.fake.has_crashed());
+    }
+    w.fake.restart();
+    w.fake.clear_faults();
+    assert!(
+        w.fake
+            .file(r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old")
+            .is_some(),
+        "the held backup is still there"
+    );
+    w.fake
+        .remove_file(Path::new(CONFIG))
+        .expect("the user deletes it");
+    let store = w.store();
+    let r = recover(&mut conn, w.sys(), &store).expect("recover");
+    assert!(
+        matches!(
+            r,
+            Recovery::RolledBack {
+                drift_seq: Some(_),
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    assert!(w.fake.file(CONFIG).is_none(), "the deletion is kept");
+}
+
+/// Review of the fix for finding 3: once a step is undone, its replace and
+/// its undo both finished, so no leftover backup is evidence of anything. A
+/// crash later in the rollback, then the user deleting the file: kept.
+#[test]
+fn leftover_backups_of_an_undone_step_prove_nothing() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let faults = |w: &World| {
+        for backup in [".config.yaml.wr-1-2.old", ".config.yaml.wr-1-2u.old"] {
+            w.fake.inject_after(
+                &format!(r"C:\u\roaming\yasb\{backup}"),
+                FaultOn::Write,
+                SysError::SharingViolation,
+                1,
+                None,
+            );
+        }
+        w.fake.inject(
+            &crate::sys::fold_case(r"HKCU\Software\WinRice-Test\Run|YASB"),
+            FaultOn::Write,
+            SysError::AccessDenied,
+            Some(1),
+        );
+    };
+    let calls = {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        let start = w.fake.calls();
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        w.fake.calls() - start
+    };
+    let mut checked = 0;
+    for n in 1..=calls {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        faults(&w);
+        w.fake.crash_at(n, CrashPoint::AfterEffect);
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        if !w.fake.has_crashed() {
+            continue;
+        }
+        w.fake.restart();
+        w.fake.clear_faults();
+        let undone: bool = conn
+            .query_row(
+                "SELECT count(*) FROM journal_steps s JOIN journal j USING (txn)
+                 WHERE j.status = 'pending' AND s.status = 'undone' AND s.resource_key LIKE '%config.yaml'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .expect("query")
+            > 0;
+        if !undone || w.fake.file(CONFIG).is_none() {
+            continue;
+        }
+        checked += 1;
+        w.fake
+            .remove_file(Path::new(CONFIG))
+            .expect("the user deletes it");
+        let r = recover(&mut conn, w.sys(), &store).expect("recover");
+        assert!(
+            w.fake.file(CONFIG).is_none(),
+            "call {n}: kept deleted ({r:?})"
+        );
+    }
+    assert!(checked > 0, "some crash fell after the undo of config.yaml");
+}

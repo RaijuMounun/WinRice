@@ -326,7 +326,7 @@ pub fn roll_back(
     // A replace cut in half by a crash keeps the old content only in its
     // backup file, so finish it before any backup is deleted.
     for js in ran.iter().rev() {
-        match step::repair_half_replace(sys, store, &js.step, txn, js.idx) {
+        match step::repair_half_replace(sys, store, &js.step, txn, js.idx, &js.status) {
             Ok(_) => {}
             Err(error) if crashed(&error) => return Err(error),
             Err(error) => return needs_repair(conn, txn, js.idx, error),
@@ -490,6 +490,16 @@ fn undo(sys: Sys<'_>, store: &BlobStore<'_>, s: &Step, txn: i64, idx: usize) -> 
                 key,
                 expected: s.after.to_db(),
                 found,
+            });
+        }
+        // Changed into something unreadable meanwhile: still the user's
+        // change, kept like any conflict (spec 003 §7, review finding 2,
+        // 2026-12-18).
+        Err(e @ (EngineError::TooLarge { .. } | EngineError::Sys(SysError::LinkRefused))) => {
+            return Err(EngineError::Conflict {
+                key: s.key.to_string(),
+                expected: s.after.to_db(),
+                found: e.to_string(),
             });
         }
         Err(e) => return Err(e),
