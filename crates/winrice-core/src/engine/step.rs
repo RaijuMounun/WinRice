@@ -236,12 +236,18 @@ fn write_file(
 /// backup name: `before` for the forward pass, `after` for the undo pass.
 /// Such a backup is the evidence; a file the user deleted leaves none and
 /// stays deleted. Puts `before` back from the store and returns `true`.
+///
+/// `cut_off` says the step may have stopped inside its own forward replace
+/// (it is not marked done). A done step's forward replace finished, so a
+/// forward backup left over (held open then) proves nothing there; only the
+/// undo pass's backup counts (review finding 3, 2026-12-18).
 pub fn repair_half_replace(
     sys: Sys<'_>,
     store: &BlobStore<'_>,
     step: &Step,
     txn: i64,
     idx: usize,
+    cut_off: bool,
 ) -> EngineResult<bool> {
     let (ResourceState::File { hash: before, .. }, ResourceState::File { hash: after, .. }) =
         (&step.before, &step.after)
@@ -266,7 +272,7 @@ pub fn repair_half_replace(
             Err(e) => Err(e.into()),
         }
     };
-    let pass = if holds(Pass::Forward, before)? {
+    let pass = if cut_off && holds(Pass::Forward, before)? {
         Pass::Forward
     } else if holds(Pass::Undo, after)? {
         Pass::Undo

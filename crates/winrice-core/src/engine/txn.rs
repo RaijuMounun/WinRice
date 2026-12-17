@@ -326,7 +326,7 @@ pub fn roll_back(
     // A replace cut in half by a crash keeps the old content only in its
     // backup file, so finish it before any backup is deleted.
     for js in ran.iter().rev() {
-        match step::repair_half_replace(sys, store, &js.step, txn, js.idx) {
+        match step::repair_half_replace(sys, store, &js.step, txn, js.idx, js.status != "done") {
             Ok(_) => {}
             Err(error) if crashed(&error) => return Err(error),
             Err(error) => return needs_repair(conn, txn, js.idx, error),

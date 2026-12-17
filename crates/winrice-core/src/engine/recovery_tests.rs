@@ -553,3 +553,52 @@ fn an_unreadable_change_made_meanwhile_is_kept() {
         assert_eq!(active(&conn), Some(seq), "{name}: recorded as kept");
     }
 }
+
+/// Review finding 3 (2026-12-18): a forward backup left behind because it was
+/// held open is no proof of a half-done replace once the step is done. If
+/// the user deletes the file before recovery, the deletion is kept.
+#[test]
+fn a_held_backup_does_not_undo_the_users_deletion() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let (_, yasb_at) = calls_of_apply("set_value");
+    let w = World::new();
+    let mut conn = db::open_in_memory().expect("db");
+    {
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        w.fake.inject_after(
+            r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old",
+            FaultOn::Write,
+            SysError::SharingViolation,
+            1,
+            None,
+        );
+        w.fake.crash_at(yasb_at, CrashPoint::BeforeEffect);
+        let r = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        assert!(r.is_err() && w.fake.has_crashed());
+    }
+    w.fake.restart();
+    w.fake.clear_faults();
+    assert!(
+        w.fake
+            .file(r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old")
+            .is_some(),
+        "the held backup is still there"
+    );
+    w.fake
+        .remove_file(Path::new(CONFIG))
+        .expect("the user deletes it");
+    let store = w.store();
+    let r = recover(&mut conn, w.sys(), &store).expect("recover");
+    assert!(
+        matches!(
+            r,
+            Recovery::RolledBack {
+                drift_seq: Some(_),
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    assert!(w.fake.file(CONFIG).is_none(), "the deletion is kept");
+}
