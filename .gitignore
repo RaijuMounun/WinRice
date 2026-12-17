@@ -46,3 +46,5 @@ vite.config.ts.timestamp-*
 # Test VM answer file, ISO and the generated test password
 tools/vm/out/
 tools/sandbox/bin/
+# Fixture packs test that a .env file is refused (L1-004); it holds no secret.
+!crates/winrice-core/tests/fixtures/packs/**/.env
