@@ -5,6 +5,7 @@
 //! Built step by step in M2; [`RULES`] lists the rules implemented so far, and
 //! the fixture tests fail if one of them has no fixture (spec 004 §10.4).
 
+mod files;
 mod json;
 mod manifest;
 mod report;
@@ -51,7 +52,8 @@ impl Context {
 /// Rule ids implemented so far, in spec order (spec 004 §5).
 pub const RULES: &[&str] = &[
     "MF-001", "MF-002", "MF-003", "MF-004", "MF-005", "MF-006", "MF-007", "MF-008", "MF-009",
-    "MF-010", "MF-011", "MF-012",
+    "MF-010", "MF-011", "MF-012", "L1-001", "L1-002", "L1-003", "L1-004", "L1-005", "L1-006",
+    "L1-007", "L1-008", "L1-009", "L1-011", "L1-012",
 ];
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
@@ -59,5 +61,8 @@ pub const RULES: &[&str] = &[
 pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     let mut out = report::Builder::default();
     let manifest = manifest::check(tree, ctx, &mut out);
+    if let Some(m) = &manifest {
+        files::check(tree, m, &mut out);
+    }
     out.finish(manifest.as_ref())
 }

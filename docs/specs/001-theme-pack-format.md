@@ -45,7 +45,7 @@ Allowed files per folder (L1). Files outside these folders (for example `.github
 | pack root | `winrice.json`, `README.md`, `LICENSE`, `LICENSE.md`, `LICENSE.txt` |
 | `preview/` | `.png`, `.jpg`, `.jpeg`, `.webp` |
 | yasb component root | `config.yaml`, `styles.css` |
-| `assets/` | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.ico` |
+| `assets/` | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico` (`.svg` dropped for v1, spec 004 §15) |
 | `scripts/` | `.ps1`, `.bat`, `.cmd`, `.vbs` (never `.exe`, `.dll`, `.msi`, `.scr`, `.com`, `.lnk` or anything else) |
 | wallpaper component | `.png`, `.jpg`, `.jpeg`, `.webp` |
 

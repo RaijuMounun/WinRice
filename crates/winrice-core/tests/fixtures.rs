@@ -6,6 +6,8 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+mod generated;
+
 use winrice_core::pack::{self, Context, Entry, EntryKind, PackTree, Report};
 
 fn fixtures_root() -> PathBuf {
@@ -100,9 +102,7 @@ fn strings(v: &Value) -> Vec<String> {
     )
 }
 
-fn check(dir: &Path, report: &Report) -> Vec<String> {
-    let expected: Value =
-        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+fn check(expected: &Value, report: &Report) -> Vec<String> {
     let mut problems = Vec::new();
     let pack_verdict = serde_json::to_value(report.pack).unwrap();
     if expected["pack"] != pack_verdict {
@@ -160,11 +160,25 @@ fn every_fixture_gets_its_expected_report() {
     assert!(!all.is_empty(), "no fixtures found");
     for dir in &all {
         let report = pack::validate(&read_tree(dir), &ctx);
-        let problems = check(dir, &report);
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+        let problems = check(&expected, &report);
         if !problems.is_empty() {
             let name = dir.strip_prefix(fixtures_root()).unwrap().display();
             failures.push(format!(
                 "{name}:\n  {}\n  report: {}",
+                problems.join("\n  "),
+                serde_json::to_string(&report.findings).unwrap()
+            ));
+        }
+    }
+    for g in generated::all() {
+        let report = pack::validate(&g.tree, &ctx);
+        let problems = check(&g.expected, &report);
+        if !problems.is_empty() {
+            failures.push(format!(
+                "generated {}:\n  {}\n  report: {}",
+                g.name,
                 problems.join("\n  "),
                 serde_json::to_string(&report.findings).unwrap()
             ));
@@ -182,9 +196,11 @@ fn every_fixture_gets_its_expected_report() {
 #[test]
 fn every_rule_has_a_fixture() {
     let mut covered = BTreeSet::new();
-    for dir in fixtures() {
-        let expected: Value =
-            serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    let on_disk = fixtures().into_iter().map(|dir| {
+        serde_json::from_slice::<Value>(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap()
+    });
+    let made = generated::all().into_iter().map(|g| g.expected);
+    for expected in on_disk.chain(made) {
         let mut all = strings(&expected["findings"]);
         if let Some(cs) = expected["components"].as_object() {
             for c in cs.values() {

@@ -1,0 +1,1 @@
+{ "pack": "ok", "findings": ["L1-011"], "components": { "bar": { "verdict": "ok", "findings": [] } } }

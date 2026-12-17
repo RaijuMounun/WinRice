@@ -1,0 +1,1 @@
+{ "pack": "ok", "findings": ["L1-012@.gitignore", "L1-012@CHANGELOG.md"], "components": { "bar": { "verdict": "ok", "findings": [] } } }

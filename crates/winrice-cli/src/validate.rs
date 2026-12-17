@@ -72,7 +72,11 @@ fn line(f: &pack::Finding) -> String {
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default();
-    let mut at = f.file.clone().unwrap_or_default();
+    let mut at = f
+        .file
+        .clone()
+        .or_else(|| f.path.clone())
+        .unwrap_or_default();
     if let Some(l) = f.line {
         at.push_str(&format!(":{l}"));
     }
@@ -115,7 +119,14 @@ fn read_tree(root: &Path) -> Result<PackTree, String> {
                 });
                 stack.push(p);
             } else {
-                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                // Files outside `preview/` and `components/` are ignored (L1-012):
+                // listed, never read.
+                let laid_out = rel.starts_with("preview/") || rel.starts_with("components/");
+                let bytes = if laid_out || !rel.contains('/') {
+                    std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?
+                } else {
+                    Vec::new()
+                };
                 entries.push(Entry {
                     path: rel,
                     kind: EntryKind::File,

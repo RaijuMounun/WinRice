@@ -98,7 +98,7 @@ pub fn check(tree: &PackTree, ctx: &Context, out: &mut Builder) -> Option<Manife
     {
         Some(1) => {}
         Some(v) if v > 1 => {
-            out.push(pack("MF-004").arg("schema_version", v));
+            out.push(pack("MF-004").arg("schema_version", v).arg("supported", 1));
             return None;
         }
         _ => {
