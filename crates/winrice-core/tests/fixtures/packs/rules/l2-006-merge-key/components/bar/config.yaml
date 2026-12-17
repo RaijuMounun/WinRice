@@ -1,0 +1,4 @@
+bars:
+  main:
+    <<: {enabled: false}
+    enabled: true

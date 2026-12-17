@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
-const MAX_CONFIG: usize = 512 * KIB;
+pub(super) const MAX_CONFIG: usize = 512 * KIB;
 const MAX_STYLES: usize = MIB;
 const MAX_ASSET: usize = 4 * MIB;
 const MAX_PREVIEW: usize = 4 * MIB;

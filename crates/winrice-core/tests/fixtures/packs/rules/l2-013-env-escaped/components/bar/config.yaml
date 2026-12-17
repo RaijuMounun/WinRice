@@ -1,0 +1,3 @@
+widgets:
+  clock:
+    label: "\u0024env:USERPROFILE"
