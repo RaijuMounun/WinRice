@@ -1,0 +1,13 @@
+bars:
+  main:
+    enabled: true
+    screens: ["*"]
+    widgets:
+      left: ["clock"]
+      center: []
+      right: []
+widgets:
+  clock:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "{%H:%M}"

@@ -1,0 +1,1 @@
+{ "schema_version": 1, "version": "1.0.0", "name": { "en": "Fixture" }, "license": "MIT", "preview": ["preview/missing.png", "../outside.png"], "components": [ { "id": "bar", "slot": "yasb", "name": { "en": "Top bar" }, "tool": { "name": "yasb", "version": ">=2.0.0, <3.0.0" }, "path": "components/bar" } ] }

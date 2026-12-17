@@ -7,6 +7,7 @@
 mod crash;
 #[cfg(windows)]
 mod desired;
+mod validate;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -16,12 +17,14 @@ use std::process::ExitCode;
 #[command(name = "winrice", version, about = "WinRice engine developer CLI")]
 struct Cli {
     /// WinRice's state folder (database, store, lock). Never the real one.
+    /// Required by every command except `validate`.
     #[arg(long)]
-    state_dir: PathBuf,
+    state_dir: Option<PathBuf>,
     /// Test root: {Profile}, {RoamingAppData} and {LocalAppData} point to
-    /// Profile, RoamingAppData and LocalAppData under it.
+    /// Profile, RoamingAppData and LocalAppData under it. Required by every
+    /// command except `validate`.
     #[arg(long)]
-    root: PathBuf,
+    root: Option<PathBuf>,
     /// Machine-readable output.
     #[arg(long, global = true)]
     json: bool,
@@ -35,6 +38,13 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Validate a pack folder offline (spec 004 §11); touches no state.
+    Validate {
+        pack: PathBuf,
+        /// Report only this component (pack-level rules still run).
+        #[arg(long)]
+        component: Option<String>,
+    },
     /// Plan the change to a desired-state file; prints the plan id and hash.
     Plan { desired: PathBuf },
     /// Apply a plan made by `plan` or `rollback`.
@@ -64,7 +74,10 @@ enum Command {
 
 #[cfg(not(windows))]
 fn main() -> ExitCode {
-    let _ = Cli::parse();
+    let cli = Cli::parse();
+    if let Command::Validate { pack, component } = &cli.command {
+        return validate::run(pack, component.as_deref(), cli.json);
+    }
     eprintln!("winrice: the engine CLI runs on Windows only");
     ExitCode::FAILURE
 }
@@ -72,6 +85,9 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Validate { pack, component } = &cli.command {
+        return validate::run(pack, component.as_deref(), cli.json);
+    }
     match app::run(&cli) {
         Ok(code) => code,
         Err(e) => {
@@ -338,13 +354,15 @@ mod app {
     }
 
     pub fn run(cli: &Cli) -> Res<ExitCode> {
-        check_test_paths(&cli.root, &cli.state_dir)?;
-        let state = &cli.state_dir;
+        let (Some(root), Some(state)) = (&cli.root, &cli.state_dir) else {
+            return Err("--state-dir and --root are required for this command".into());
+        };
+        check_test_paths(root, state)?;
         std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
         let roots = Roots {
-            profile: cli.root.join("Profile"),
-            roaming_app_data: cli.root.join("RoamingAppData"),
-            local_app_data: cli.root.join("LocalAppData"),
+            profile: root.join("Profile"),
+            roaming_app_data: root.join("RoamingAppData"),
+            local_app_data: root.join("LocalAppData"),
             state: state.clone(),
         };
         for p in [
@@ -415,6 +433,8 @@ mod app {
         }
 
         match &cli.command {
+            // `main` handles it before the engine starts.
+            Command::Validate { .. } => Err("validate needs no engine".into()),
             Command::Plan { desired } => {
                 if blocked {
                     return blocked_exit(&conn, cli.json);

@@ -1,0 +1,357 @@
+//! `winrice.json` (spec 001 §4, spec 004 §5.1, rules MF-001 to MF-012).
+
+use super::Context;
+use super::json::parse_strict;
+use super::report::{Builder, Finding, Severity};
+use super::tree::{EntryKind, PackTree};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashSet};
+
+const FILE: &str = "winrice.json";
+const MAX_BYTES: usize = 64 * 1024;
+const MAX_PREVIEWS: usize = 8;
+const MAX_NAME: usize = 80;
+const MAX_DESCRIPTION: usize = 500;
+
+/// The manifest, as typed by WinRice's pack-v1 schema (MF-003): unknown keys
+/// are refused, `$schema` aside.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    #[serde(rename = "$schema")]
+    pub schema: Option<String>,
+    pub schema_version: u32,
+    pub version: String,
+    pub name: BTreeMap<String, String>,
+    pub description: Option<BTreeMap<String, String>>,
+    pub author: Option<String>,
+    pub license: Option<String>,
+    #[serde(default)]
+    pub preview: Vec<String>,
+    pub components: Vec<Component>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Component {
+    pub id: String,
+    pub slot: String,
+    pub name: BTreeMap<String, String>,
+    pub tool: Option<Tool>,
+    pub path: String,
+    #[serde(default)]
+    pub fonts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    pub name: String,
+    pub version: String,
+}
+
+fn pack(rule: &'static str) -> Finding {
+    Finding::new(rule, Severity::Error).file(FILE)
+}
+
+/// Runs MF-001 to MF-012. Returns the manifest when it could be read and
+/// typed (later layers need its component list); pack-level rule failures
+/// are in `out` and reject the pack even when a manifest is returned.
+pub fn check(tree: &PackTree, ctx: &Context, out: &mut Builder) -> Option<Manifest> {
+    // MF-001: the manifest exists; otherwise maybe a collection.
+    let Some(entry) = tree.file(FILE) else {
+        out.collection = collection(tree);
+        let f = Finding::new("MF-001", Severity::Error).path(FILE);
+        out.push(if out.collection.is_empty() {
+            f
+        } else {
+            f.arg("collection", out.collection.len())
+        });
+        return None;
+    };
+
+    // MF-002: valid UTF-8 JSON, size, no duplicate keys.
+    if entry.bytes.len() > MAX_BYTES {
+        out.push(pack("MF-002").arg("reason", "size").arg("limit", MAX_BYTES));
+        return None;
+    }
+    let value = match parse_strict(&entry.bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            out.push(
+                pack("MF-002")
+                    .at(
+                        u32::try_from(e.line()).unwrap_or(u32::MAX),
+                        u32::try_from(e.column()).unwrap_or(u32::MAX),
+                    )
+                    .arg("detail", e),
+            );
+            return None;
+        }
+    };
+
+    // MF-004 before MF-003: a newer format says "update WinRice", not
+    // "unknown key".
+    match value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+    {
+        Some(1) => {}
+        Some(v) if v > 1 => {
+            out.push(pack("MF-004").arg("schema_version", v));
+            return None;
+        }
+        _ => {
+            out.push(
+                pack("MF-003")
+                    .path("schema_version")
+                    .arg("detail", "schema_version must be 1"),
+            );
+            return None;
+        }
+    }
+
+    // MF-003: the pack-v1 schema.
+    let m: Manifest = match serde_json::from_value(value) {
+        Ok(m) => m,
+        Err(e) => {
+            out.push(pack("MF-003").arg("detail", e));
+            return None;
+        }
+    };
+    if m.components.is_empty() {
+        out.push(
+            pack("MF-003")
+                .path("components")
+                .arg("detail", "at least one component"),
+        );
+    }
+
+    // MF-005: names and descriptions.
+    check_text(&m.name, "name", MAX_NAME, out);
+    if let Some(d) = &m.description {
+        check_text(d, "description", MAX_DESCRIPTION, out);
+    }
+
+    // MF-006: component ids.
+    let mut ids = HashSet::new();
+    for c in &m.components {
+        if !valid_id(&c.id) {
+            out.push(
+                pack("MF-006")
+                    .path("components.id")
+                    .arg("id", &c.id)
+                    .arg("reason", "format"),
+            );
+        } else if !ids.insert(c.id.as_str()) {
+            out.push(
+                pack("MF-006")
+                    .path("components.id")
+                    .arg("id", &c.id)
+                    .arg("reason", "duplicate"),
+            );
+        }
+    }
+
+    // MF-007 to MF-010: per component.
+    let mut paths = HashSet::new();
+    for c in &m.components {
+        let comp = |rule| {
+            Finding::new(rule, Severity::Error)
+                .file(FILE)
+                .component(&c.id)
+        };
+        check_text(&c.name, "components.name", MAX_NAME, out);
+        match c.slot.as_str() {
+            "yasb" => check_tool(c, ctx, out),
+            "wallpaper" => {
+                if c.tool.is_some() {
+                    out.push(comp("MF-008").path("tool").arg("reason", "not_allowed"));
+                }
+            }
+            other => out.push(comp("MF-007").path("slot").arg("slot", other)),
+        }
+        // MF-009: `components/<folder>`, a folder, not shared.
+        let folder = c.path.strip_prefix("components/");
+        let ok_shape = folder
+            .is_some_and(|f| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..");
+        if !ok_shape {
+            out.push(
+                comp("MF-009")
+                    .path("path")
+                    .arg("path", &c.path)
+                    .arg("reason", "shape"),
+            );
+        } else if !tree.is_dir(&c.path) {
+            out.push(
+                comp("MF-009")
+                    .path("path")
+                    .arg("path", &c.path)
+                    .arg("reason", "missing"),
+            );
+        } else if !paths.insert(c.path.as_str()) {
+            out.push(
+                comp("MF-009")
+                    .path("path")
+                    .arg("path", &c.path)
+                    .arg("reason", "shared"),
+            );
+        }
+        // MF-010: fonts on the allowlist.
+        for font in &c.fonts {
+            if !ctx.fonts.iter().any(|f| f == font) {
+                out.push(comp("MF-010").path("fonts").arg("font", font));
+            }
+        }
+    }
+
+    // MF-011: previews exist under preview/, at most 8.
+    if m.preview.len() > MAX_PREVIEWS {
+        out.push(
+            pack("MF-011")
+                .path("preview")
+                .arg("reason", "count")
+                .arg("limit", MAX_PREVIEWS),
+        );
+    }
+    for p in &m.preview {
+        let ok = p.starts_with("preview/") && tree.file(p).is_some();
+        if !ok {
+            out.push(pack("MF-011").path("preview").arg("preview", p));
+        }
+    }
+
+    // MF-012: semver version (error), SPDX licence (warning).
+    if semver::Version::parse(&m.version).is_err() {
+        out.push(pack("MF-012").path("version").arg("version", &m.version));
+    }
+    if let Some(l) = m.license.as_deref().filter(|l| !known_license(l)) {
+        out.push(
+            Finding::new("MF-012", Severity::Warning)
+                .file(FILE)
+                .path("license")
+                .arg("license", l),
+        );
+    }
+
+    Some(m)
+}
+
+/// Subfolders (one level down) that hold a `winrice.json` (spec 001 §4.2).
+fn collection(tree: &PackTree) -> Vec<String> {
+    let mut subs: Vec<String> = tree
+        .entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .filter_map(|e| e.path.strip_suffix("/winrice.json"))
+        .filter(|sub| !sub.contains('/'))
+        .map(String::from)
+        .collect();
+    subs.sort();
+    subs
+}
+
+/// MF-005 for one localized text: `en` present, language keys well formed,
+/// length within the limit (in characters).
+fn check_text(text: &BTreeMap<String, String>, path: &str, max: usize, out: &mut Builder) {
+    // Pack-level (spec 004 §5.1): names are shown before anything is chosen.
+    let f = |reason: &str| {
+        Finding::new("MF-005", Severity::Error)
+            .file(FILE)
+            .path(path)
+            .arg("reason", reason)
+    };
+    if !text.contains_key("en") {
+        out.push(f("no_en"));
+    }
+    for (lang, s) in text {
+        if !valid_lang(lang) {
+            out.push(f("language").arg("language", lang));
+        }
+        if s.chars().count() > max {
+            out.push(f("length").arg("language", lang).arg("limit", max));
+        }
+    }
+}
+
+/// MF-008: `tool.name: yasb` and a range that includes the pinned version.
+fn check_tool(c: &Component, ctx: &Context, out: &mut Builder) {
+    let f = || {
+        Finding::new("MF-008", Severity::Error)
+            .file(FILE)
+            .component(&c.id)
+            .path("tool")
+    };
+    let Some(tool) = &c.tool else {
+        out.push(f().arg("reason", "missing"));
+        return;
+    };
+    if tool.name != "yasb" {
+        out.push(f().arg("reason", "name").arg("name", &tool.name));
+        return;
+    }
+    let Ok(req) = semver::VersionReq::parse(&tool.version) else {
+        out.push(f().arg("reason", "range").arg("range", &tool.version));
+        return;
+    };
+    if !req.matches(&ctx.yasb_pin) {
+        // A range only for YASB 3 and later: "not supported yet".
+        let newer = req.matches(&semver::Version::new(3, 0, 0));
+        out.push(
+            f().arg("reason", if newer { "not_yet" } else { "excludes_pin" })
+                .arg("range", &tool.version)
+                .arg("pin", &ctx.yasb_pin),
+        );
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `en`, `tur`, `pt-BR`.
+fn valid_lang(lang: &str) -> bool {
+    let (base, region) = match lang.split_once('-') {
+        Some((b, r)) => (b, Some(r)),
+        None => (lang, None),
+    };
+    (2..=3).contains(&base.len())
+        && base.bytes().all(|b| b.is_ascii_lowercase())
+        && region.is_none_or(|r| r.len() == 2 && r.bytes().all(|b| b.is_ascii_uppercase()))
+}
+
+/// Common SPDX ids and `LicenseRef-…`; anything else is only a warning.
+fn known_license(l: &str) -> bool {
+    const IDS: &[&str] = &[
+        "MIT",
+        "MIT-0",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "ISC",
+        "Unlicense",
+        "CC0-1.0",
+        "CC-BY-4.0",
+        "CC-BY-SA-4.0",
+        "CC-BY-NC-4.0",
+        "CC-BY-NC-SA-4.0",
+        "GPL-2.0-only",
+        "GPL-2.0-or-later",
+        "GPL-3.0-only",
+        "GPL-3.0-or-later",
+        "LGPL-2.1-only",
+        "LGPL-2.1-or-later",
+        "LGPL-3.0-only",
+        "LGPL-3.0-or-later",
+        "MPL-2.0",
+        "AGPL-3.0-only",
+        "AGPL-3.0-or-later",
+        "Zlib",
+        "WTFPL",
+        "0BSD",
+    ];
+    IDS.contains(&l) || l.starts_with("LicenseRef-")
+}

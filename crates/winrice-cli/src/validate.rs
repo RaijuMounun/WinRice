@@ -1,0 +1,141 @@
+//! `winrice validate <pack dir>` (spec 004 §11): reads the folder, runs the
+//! validator, prints the report. Touches no state; runs on any platform.
+
+use serde_json::json;
+use std::path::Path;
+use std::process::ExitCode;
+use winrice_core::pack::{self, Context, Entry, EntryKind, PackTree, PackVerdict, Report, Verdict};
+
+pub fn run(dir: &Path, component: Option<&str>, json: bool) -> ExitCode {
+    let tree = match read_tree(dir) {
+        Ok(t) => t,
+        Err(e) => {
+            if json {
+                println!("{}", json!({ "format_version": 1, "error": e }));
+            } else {
+                eprintln!("winrice: {e}");
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut report = pack::validate(&tree, &Context::current());
+    if let Some(id) = component {
+        report.components.retain(|c| c.id == id);
+        report
+            .findings
+            .retain(|f| f.component.is_none() || f.component.as_deref() == Some(id));
+    }
+    if json {
+        println!("{}", serde_json::to_string(&report).unwrap_or_default());
+    } else {
+        print_text(dir, &report);
+    }
+    if valid(&report) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Exit 0 only when the pack and every component can be installed.
+fn valid(r: &Report) -> bool {
+    r.pack == PackVerdict::Ok && r.components.iter().all(|c| c.verdict != Verdict::Rejected)
+}
+
+fn print_text(dir: &Path, r: &Report) {
+    let name = r.name.as_deref().unwrap_or("(unreadable manifest)");
+    let version = r.version.as_deref().unwrap_or("");
+    println!("Pack: {name} {version} (local: {})", dir.display());
+    if !r.collection.is_empty() {
+        println!("  A collection: pick one of {}", r.collection.join(", "));
+    }
+    for f in r.findings_of(None) {
+        println!("  {}", line(f));
+    }
+    for c in &r.components {
+        let verdict = match c.verdict {
+            Verdict::Ok => "ok",
+            Verdict::Consent => "needs consent",
+            Verdict::ConsentOnly => "installs only with its commands",
+            Verdict::Rejected => "rejected",
+        };
+        println!("  {} ({}) {verdict}", c.id, c.slot);
+        for f in r.findings_of(Some(&c.id)) {
+            println!("    {}", line(f));
+        }
+    }
+    println!("Result: {}", if valid(r) { "valid" } else { "rejected" });
+}
+
+fn line(f: &pack::Finding) -> String {
+    let severity = serde_json::to_value(f.severity)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let mut at = f.file.clone().unwrap_or_default();
+    if let Some(l) = f.line {
+        at.push_str(&format!(":{l}"));
+    }
+    let args: Vec<String> = f.args.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    format!("{severity} {} {at} {}", f.rule, args.join(" "))
+        .trim_end()
+        .to_owned()
+}
+
+/// Reads the pack folder. Links (symlinks, junctions, any reparse point) are
+/// reported as links, never followed (spec 004 §11, L1-001).
+fn read_tree(root: &Path) -> Result<PackTree, String> {
+    let meta = std::fs::symlink_metadata(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    if !meta.is_dir() || is_link(&meta) {
+        return Err(format!("{}: not a folder", root.display()));
+    }
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let list = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for item in list {
+            let p = item.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+            let rel = p
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let m = std::fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if is_link(&m) {
+                entries.push(Entry {
+                    path: rel,
+                    kind: EntryKind::Link,
+                    bytes: Vec::new(),
+                });
+            } else if m.is_dir() {
+                entries.push(Entry {
+                    path: rel,
+                    kind: EntryKind::Dir,
+                    bytes: Vec::new(),
+                });
+                stack.push(p);
+            } else {
+                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                entries.push(Entry {
+                    path: rel,
+                    kind: EntryKind::File,
+                    bytes,
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(PackTree { entries })
+}
+
+#[cfg(windows)]
+fn is_link(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    m.file_type().is_symlink() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link(m: &std::fs::Metadata) -> bool {
+    m.file_type().is_symlink()
+}

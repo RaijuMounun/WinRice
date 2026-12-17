@@ -4343,6 +4343,9 @@ name = "winrice-core"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",

@@ -1,0 +1,1 @@
+{ "pack": "ok", "findings": [], "components": { "bar": { "verdict": "ok", "findings": [] }, "term": { "verdict": "rejected", "findings": ["MF-007@winrice.json"] } } }
