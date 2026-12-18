@@ -23,6 +23,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: Deprecated keys applied as YASB applies them; DP-002 for renames
+The user approved the spec 004 change.
+- **Why:** YASB v2.0.9's registry (research `2026-12-18-yasb-deprecation.md`) is scoped to pydantic class names, not YAML paths, has two renames (`volume_icons` to `icons`, `maximised` to `maximized`), and never touches a key that is a real field of the model (the global `animation` stays where a model defines it). Matching it by path, or only removing, would drop settings YASB keeps.
+- **Rules:** DP-001 removes, DP-002 renames (the old key is dropped if the new one exists). Both walk the typed tree with the pinned `schema.json`, whose `$defs` are the class names; the root counts as `YasbConfig`.
+- **When:** after L2, before L3, built in step 4 with `schema.json`; there is no separate step 3b PR.
+
 ## 2026-12-18: Baseline missed mutants all closed
 - **Done in PRs #7 to #10:** every mutant the baseline missed is now caught by a test, or excluded in `.cargo/mutants.toml` with its reason (7 entries: two serde visitor methods, the `NotEmpty` guard in `undo`, and four `crashed()` guards turned off, each named by function so a new guard is still mutated).
 - **Found on the way:** a file named `scripts` at a component's root wasn't reported (now L1-004); dead code removed in `yaml.rs`, `json.rs` and the path matcher in `files.rs`.

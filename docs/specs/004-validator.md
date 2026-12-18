@@ -1,6 +1,6 @@
 # Spec 004: Validator rules and fixtures (milestone M2)
 
-Status: approved by the user on 2026-12-15.
+Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user.
 Inputs: spec 001 (§3 layout, §4 manifest, §6 validator, §7 consent, §11 acceptance), spec 002 (F3, F4), spec 003 (§11 CLI conventions, §13), ADR 0005 §4, ADR 0006, ADR 0007 §2, ADR 0009 (levels 4 and 6), ADR 0010 §2–3, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N"), `docs/research/2026-12-04-m0-spikes.md` §5 (cited as "spike 5"), `docs/milestones.md` M2.
 
 Where this spec makes a choice the sources don't make, the user approved it on 2026-12-15; the bigger ones are listed in section 15.
