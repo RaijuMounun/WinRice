@@ -143,10 +143,10 @@ The exact resolver patterns are copied from PyYAML 6.0.3 `resolver.py` (YASB pin
 
 | Id | Checks | Outcome | Fixture |
 | :- | :- | :- | :- |
-| DP-001 | A key in YASB's deprecation registry for the pinned version is removed, as YASB itself drops it on load | remove (info) | `dp-001-gallery-deprecated` |
-| DP-002 | A key in the registry's rename list moves to its new name; if the new key is already there, the old one is removed and the new one kept, as YASB does | rewrite (info) | `dp-002-volume-icons` |
+| DP-001 | A key in YASB's deprecation registry for the pinned version is removed, as YASB itself drops it on load | info (key removed) | `dp-001-gallery-deprecated` |
+| DP-002 | A key in the registry's rename list moves to its new name; if the new key is already there, the old one is removed and the new one kept, as YASB does | info (key renamed) | `dp-002-volume-icons`, `dp-002-both-keys` |
 
-The registry and its rules are in `docs/research/2026-12-18-yasb-deprecation.md`. It is applied the way YASB applies it, not by YAML path: every mapping the pinned `schema.json` types as one of its `$defs` (the root counts as `YasbConfig`; a widget's `options` take the `$def` of the `*Entry` whose `type` const matches) gets the global entries plus that class's scoped ones, and a key that is a property of that `$def` is never touched (so `animation` stays where a model defines it). A mapping the schema can't type (an unknown widget type) is left to L3-001. DP runs on the typed tree after L2 and before L3, so it ships with step 4, which brings `schema.json`. The registry is a table in the code, copied from the pinned version with a test per entry.
+The registry and its rules are in `docs/research/2026-12-18-yasb-deprecation.md`. It is applied the way YASB applies it, not by YAML path: every mapping the pinned `schema.json` types as one of its `$defs` (the root counts as `YasbConfig`, with the root schema's `properties`; a widget's `options` take the `$def` of the `*Entry` whose `type` const matches) gets the global entries plus that class's scoped ones, and a key that is a property of that `$def` is never touched (so `animation` stays where a model defines it). The walk follows `properties`, `items`, `additionalProperties` and `$ref` (chains included), and for `anyOf`/`oneOf` the branches that fit the node: a mapping takes the `$def` branch, a list the `items` branch, `null` none. At each mapping the keys are handled first, then the walk goes into the values that remain. If more than one `$def` branch fits a mapping, it is left as it is, so L3-001 reports any deprecated key in it as unknown (stricter than YASB, never looser); step 4 lists such places in the pinned schema, if any. A mapping the schema can't type (an unknown widget type) is left to L3-001. Each finding's `args` carry the key path, and for DP-002 the old and new names. DP findings are `info` although the key is removed or renamed: YASB does the same on load, so nothing the user would see changes. DP runs on the typed tree after L2 and before L3, so it ships with step 4, which brings `schema.json`. The registry is a table in the code, copied from the pinned version with a test per entry.
 
 ### 5.5 L3 Schema (spec 001 §6)
 
@@ -260,11 +260,11 @@ Anything with extra arguments, redirection or other characters is not a match an
 ## 7. Canonical output
 
 ### 7.1 YAML (`config.yaml`)
-- **Content:** the typed tree after DP-001, L4 removals, named-action rewrites and (for the without variant) stripping; `update_check: false` added.
+- **Content:** the typed tree after DP-001 and DP-002, L4 removals, named-action rewrites and (for the without variant) stripping; `update_check: false` added.
 - **Form:** UTF-8 without BOM, but ASCII only; LF line endings; a final newline; block style; two-space indentation; sequences indented under their key; empty collections as `{}` and `[]`. Keys keep the input order.
 - **Scalars:** every string, keys included, double-quoted, with `\"`, `\\`, control characters as escapes and every non-ASCII character as `\uXXXX` or `\UXXXXXXXX` (so a surrogate pair from the pack is written as one `\U` escape; PyYAML reads it as the same character Qt showed before). Booleans `true` / `false`; null `null`; integers in decimal; floats always with a dot and, when needed, an exponent with an explicit sign (PyYAML 1.1 reads `1e5` as a string).
 - **Header:** one comment line naming the pack identity, commit and component, and saying the file is generated.
-- **Dropped:** comments, original formatting and quoting, deprecated keys, removed root keys, and in the without variant the stripped items. Accepted in decisions.md (2026-12-04, risk 3).
+- **Dropped:** comments, original formatting and quoting, deprecated keys (renamed ones appear under their new name), removed root keys, and in the without variant the stripped items. Accepted in decisions.md (2026-12-04, risk 3).
 
 ### 7.2 CSS (`styles.css`)
 - **Content:** the token stream after preprocessing and `var()` substitution; `:root` custom-property declarations are dropped after substitution (other `:root` declarations stay); `@import "yasb_colors.css";` kept when allowed; `var(--yasb-*)` kept; `url()` rewritten (section 7.4).

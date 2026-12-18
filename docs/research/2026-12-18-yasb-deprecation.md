@@ -59,3 +59,8 @@ Scoped renames (`SCOPED_RENAMED_FIELDS`): `ActiveLayoutIconsConfig.maximised` ->
   (`"yasb.battery.BatteryWidget"`) and `options: {"$ref": "#/$defs/BatteryConfig"}`, `required: ["type", "options"]`.
   The entries themselves don't set `additionalProperties`.
 - No `$schema` key, so no draft is declared.
+
+## To check before step 4
+
+- `$defs.VolumeConfig` was seen only through a summary; confirm it (and `ActiveLayoutIconsConfig`'s `maximized`) verbatim in `schema.json` when it is vendored, since DP-002 depends on them.
+- `bar.py` and the widget model modules were not read; the step 4 walk is checked against the vendored `schema.json` itself.
