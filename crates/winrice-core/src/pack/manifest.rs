@@ -548,6 +548,26 @@ mod tests {
     }
 
     #[test]
+    fn name_length_holds_at_its_exact_value() {
+        let n = |k: usize| "é".repeat(k);
+        let pack = |k: usize| {
+            manifest_findings(format!(r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "{}" }}, "license": "MIT", "components": [] }}"#, n(k)).into_bytes())
+        };
+        assert!(
+            !pack(MAX_NAME)
+                .iter()
+                .any(|(r, why)| r == "MF-005" && why == "length")
+        );
+        assert!(pack(MAX_NAME + 1).contains(&("MF-005".to_owned(), "length".to_owned())));
+        let comp = |k: usize| {
+            manifest_findings(format!(r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "F" }}, "license": "MIT",
+  "components": [ {{ "id": "bar", "slot": "yasb", "name": {{ "en": "{}" }}, "tool": {{ "name": "yasb", "version": ">=2.0.0, <3.0.0" }}, "path": "components/bar" }} ] }}"#, n(k)).into_bytes())
+        };
+        assert_eq!(comp(MAX_NAME), Vec::new());
+        assert!(comp(MAX_NAME + 1).contains(&("MF-005".to_owned(), "length".to_owned())));
+    }
+
+    #[test]
     fn ids_and_languages() {
         assert!(valid_id("a-b1"));
         assert!(valid_id(&"a".repeat(32)));
