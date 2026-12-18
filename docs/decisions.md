@@ -24,7 +24,7 @@ Project decisions, newest first. This is the full log: read the entries for the 
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
 ## 2026-12-18: Baseline missed mutants all closed
-- **Done in PRs #7 to #10:** every mutant the baseline missed is now caught by a test, or excluded in `.cargo/mutants.toml` with its reason (5 entries: two serde visitor methods, the `NotEmpty` guard in `undo`, and four `crashed()` guards turned off, each named by function so a new guard is still mutated).
+- **Done in PRs #7 to #10:** every mutant the baseline missed is now caught by a test, or excluded in `.cargo/mutants.toml` with its reason (7 entries: two serde visitor methods, the `NotEmpty` guard in `undo`, and four `crashed()` guards turned off, each named by function so a new guard is still mutated).
 - **Found on the way:** a file named `scripts` at a component's root wasn't reported (now L1-004); dead code removed in `yaml.rs`, `json.rs` and the path matcher in `files.rs`.
 - **Left as caught:** 3 timeouts in `observe::keep_occupied` (mutants that make its fixed-point loop endless). A PR that changes those lines would see them fail CI; then the loop gets an explicit bound.
 - **Next full run:** at the M2 milestone review, its score recorded there.
