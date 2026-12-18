@@ -10,3 +10,12 @@ exclude_globs = [
   "src-tauri/**",
 ]
 timeout_multiplier = 3.0
+
+# Equivalent mutants (no test can tell them apart), with the reason:
+exclude_re = [
+  # `expecting` only words serde's "invalid type" errors; `deserialize_any`
+  # never produces one for JSON, so its text is never shown.
+  "StrictVisitor>::expecting",
+  # `visit_unit` returns `Value::Null`, which is also `Value::default()`.
+  "StrictVisitor>::visit_unit",
+]
