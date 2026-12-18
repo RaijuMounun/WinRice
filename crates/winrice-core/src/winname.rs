@@ -143,6 +143,20 @@ mod tests {
     }
 
     #[test]
+    fn reasons_are_stable_words() {
+        let all = [
+            (NameError::Dots, "dots"),
+            (NameError::Stream, "stream"),
+            (NameError::Character, "character"),
+            (NameError::Trailing, "trailing"),
+            (NameError::Device, "reserved"),
+        ];
+        for (e, word) in all {
+            assert_eq!(e.reason(), word);
+        }
+    }
+
+    #[test]
     fn device_names() {
         for n in [
             "CON", "nul.txt", "COM0", "COM1", "lpt9.png", "COM¹", "aux .css", "CONIN$",
