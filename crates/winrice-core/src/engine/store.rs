@@ -372,7 +372,7 @@ mod tests {
             "ab".to_owned(),
             "abc".into(),
             "zz".into(),
-            format!("{wrong}\\{other}"),
+            Path::new(wrong).join(&other).to_string_lossy().into_owned(),
         ];
         want.sort();
         assert_eq!(stray, want, "blob {hex}");
