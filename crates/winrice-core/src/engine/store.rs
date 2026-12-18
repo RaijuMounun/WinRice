@@ -328,4 +328,53 @@ mod tests {
         store.remove(&a).expect("removing twice is fine");
         assert!(!store.contains(&a).expect("node"));
     }
+
+    #[test]
+    fn blob_size_limit_holds_at_its_exact_value() {
+        assert_eq!(MAX_BLOB, 16 << 20);
+        let (sys, root) = setup();
+        let store = BlobStore::open(&sys, &sys, &root).expect("open");
+        assert!(store.put(&vec![7; MAX_BLOB as usize]).is_ok());
+        assert!(matches!(
+            store.put(&vec![7; MAX_BLOB as usize + 1]),
+            Err(EngineError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn scan_finds_everything_that_is_not_a_blob() {
+        let (sys, root) = setup();
+        let store = BlobStore::open(&sys, &sys, &root).expect("open");
+        let h = store.put(b"hello").expect("put");
+        let hex = h.to_hex();
+        let other = Hash::of(b"other").to_hex();
+        sys.add_dir_all(root.join("zz"));
+        sys.add_dir_all(root.join("abc"));
+        sys.put_file(root.join("ab"), b"x");
+        // A real blob name filed under the wrong prefix folder.
+        let wrong = if other.starts_with("00") { "01" } else { "00" };
+        sys.add_dir_all(root.join(wrong));
+        sys.put_file(root.join(wrong).join(&other), b"other");
+        let scan = store.scan().expect("scan");
+        assert_eq!(scan.blobs, vec![h]);
+        let mut stray: Vec<String> = scan
+            .stray
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&root)
+                    .expect("under root")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        stray.sort();
+        let mut want = vec![
+            "ab".to_owned(),
+            "abc".into(),
+            "zz".into(),
+            Path::new(wrong).join(&other).to_string_lossy().into_owned(),
+        ];
+        want.sort();
+        assert_eq!(stray, want, "blob {hex}");
+    }
 }

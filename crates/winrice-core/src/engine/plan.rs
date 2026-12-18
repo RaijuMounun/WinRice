@@ -396,4 +396,43 @@ mod tests {
             "content changes it"
         );
     }
+
+    #[test]
+    fn inverse_of_changing_a_value_changes_it_back() {
+        let s = Step {
+            kind: StepKind::SetRegValue,
+            key: k(r"regval:HKCU\Software\T|V"),
+            before: sz("old"),
+            after: sz("new"),
+        };
+        let inv = s.inverse();
+        assert_eq!(inv.kind, StepKind::SetRegValue);
+        assert_eq!(inv.after, sz("old"));
+    }
+
+    #[test]
+    fn deletions_go_deepest_first() {
+        let current: Snapshot = [
+            (k(r"file:{Profile}\a\f"), file(b"1")),
+            (k(r"file:{Profile}\a\b\g"), file(b"2")),
+            (k(r"regval:HKCU\Software\T|V"), sz("1")),
+            (k(r"regval:HKCU\Software\T\U|W"), sz("2")),
+        ]
+        .into();
+        let target: Snapshot = current
+            .keys()
+            .map(|key| (key.clone(), ResourceState::Absent))
+            .collect();
+        let plan = build(&current, &target).expect("plan");
+        let keys: Vec<String> = plan.steps.iter().map(|s| s.key.to_string()).collect();
+        assert_eq!(
+            keys,
+            [
+                r"regval:HKCU\Software\T\U|W",
+                r"regval:HKCU\Software\T|V",
+                r"file:{Profile}\a\b\g",
+                r"file:{Profile}\a\f",
+            ]
+        );
+    }
 }
