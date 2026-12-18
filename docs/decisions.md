@@ -23,6 +23,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: Baseline missed mutants all closed
+- **Done in PRs #7 to #10:** every mutant the baseline missed is now caught by a test, or excluded in `.cargo/mutants.toml` with its reason (7 entries: two serde visitor methods, the `NotEmpty` guard in `undo`, and four `crashed()` guards turned off, each named by function so a new guard is still mutated).
+- **Found on the way:** a file named `scripts` at a component's root wasn't reported (now L1-004); dead code removed in `yaml.rs`, `json.rs` and the path matcher in `files.rs`.
+- **Left as caught:** 3 timeouts in `observe::keep_occupied` (mutants that make its fixed-point loop endless). A PR that changes those lines would see them fail CI; then the loop gets an explicit bound.
+- **Next full run:** at the M2 milestone review, its score recorded there.
+
 ## 2026-12-18: Mutation testing in CI; first baseline
 - **CI:** the `mutants` job runs `cargo mutants --in-diff` (pinned 27.1.0) on each PR's changes to `winrice-core`, on Windows like the baseline (some mutants are only caught by the real-Win32 contract tests), one job at a time; a surviving mutant or a timeout fails it. The way out is a test, or an exclusion in `.cargo/mutants.toml` with its reason in a comment, so the reason stays next to the code and the next full run doesn't report it again (ai-playbook's rule of the same day, which replaces "a reason in the PR").
 - **Not mutated:** `sys/fake.rs` (test code) and `sys/win32.rs` (its tests use the real test registry key, which parallel runs would share; it is covered by the Windows integration tests).
