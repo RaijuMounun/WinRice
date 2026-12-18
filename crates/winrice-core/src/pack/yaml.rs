@@ -622,7 +622,6 @@ fn is_int(s: &str) -> bool {
     if !c.peek().is_some_and(|x| matches!(x, b'1'..=b'9')) {
         return false;
     }
-    c.i += 1;
     c.many(dec_us);
     if c.done() {
         return true;
@@ -707,9 +706,6 @@ fn int(s: &str) -> Option<i64> {
 fn float(s: &str) -> Option<f64> {
     let t: String = s.chars().filter(|&c| c != '_').collect();
     let t = t.to_ascii_lowercase();
-    if t.contains("inf") || t.contains("nan") {
-        return None;
-    }
     let (neg, body) = match t.strip_prefix('-') {
         Some(b) => (true, b.to_owned()),
         None => (false, t.strip_prefix('+').unwrap_or(&t).to_owned()),
@@ -855,6 +851,120 @@ mod tests {
         // build: YASB would not start (review of PR 4).
         assert_eq!(rules("a: <<\n"), ["L2-014"]);
         assert_eq!(rules("<<: 1\n"), ["L2-006"]);
+    }
+
+    /// Kills the mutants the 2026-12-18 baseline missed: limits at their
+    /// exact value, positions and paths, and resolver edge cases.
+    #[test]
+    fn limits_hold_at_their_exact_value() {
+        let ok = Vec::<&str>::new();
+        let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        // The root mapping is depth 1, so 63 nested lists reach 64.
+        assert_eq!(rules(&format!("a: {}\n", nest(63))), ok);
+        assert_eq!(rules(&format!("a: {}\n", nest(64))), ["L2-010"]);
+        // A key starts one level below its mapping, like a value.
+        assert!(!rules(&format!("? {}\n: x\n", nest(63))).contains(&"L2-010"));
+        assert!(rules(&format!("? {}\n: x\n", nest(64))).contains(&"L2-010"));
+        assert_eq!(rules(&format!("a: \"{}\"\n", "x".repeat(MAX_SCALAR))), ok);
+        // Kills `64 * 1024` mutated to `64 + 1024`.
+        assert_eq!(rules(&format!("a: \"{}\"\n", "x".repeat(2_000))), ok);
+        // Root, key and list are three nodes.
+        let list = |n: usize| format!("a: [{}]\n", vec!["1"; n].join(","));
+        assert_eq!(rules(&list(MAX_NODES - 3)), ok);
+        assert_eq!(rules(&list(MAX_NODES - 2)), ["L2-011"]);
+        // Block mappings count keys and values too: root + 2 per pair.
+        let pairs = |n: usize| (0..n).map(|i| format!("k{i}: 1\n")).collect::<String>();
+        assert_eq!(rules(&pairs((MAX_NODES - 1) / 2)), ok);
+        assert_eq!(rules(&pairs((MAX_NODES - 1) / 2 + 1)), ["L2-011"]);
+    }
+
+    #[test]
+    fn findings_carry_position_and_path() {
+        let p = read(b"a: 1\nbc\0").expect_err("NUL");
+        assert_eq!((p[0].line, p[0].column), (2, 3));
+        let p = read(b"a:\n  b: &x 1\n").expect_err("anchor");
+        assert_eq!(p[0].path, "a.b");
+        let p = read(b"a:\n  - &x 1\n").expect_err("anchor");
+        assert_eq!(p[0].path, "a[0]");
+    }
+
+    #[test]
+    fn resolver_edge_cases() {
+        use Value::{Float, Int, Str};
+        let s = |v: &str| Some(Str(v.into()));
+        let cases: &[(&str, Option<Value>)] = &[
+            ("+1.5", Some(Float(1.5))),
+            ("1.5e+", s("1.5e+")),
+            ("1:5:30", Some(Int(3_930))),
+            ("1:5", Some(Int(65))),
+            ("1:x", s("1:x")),
+            ("1:30x", s("1:30x")),
+            ("0x1g", s("0x1g")),
+            ("2026-123-18", s("2026-123-18")),
+            ("2026-12", s("2026-12")),
+            ("2026-", s("2026-")),
+            ("2026-1218", s("2026-1218")),
+            ("2026-01-0110:00:00", s("2026-01-0110:00:00")),
+            ("2026-1-2 3:04:05 Z", None),
+            ("2026-1-2 3:04:05\tZ", None),
+            ("2026-1-2 3:04:05x", s("2026-1-2 3:04:05x")),
+        ];
+        for (src, want) in cases {
+            assert_eq!(&resolve(src), want, "{src:?}");
+        }
+    }
+
+    /// Through the validator: the finding's path, and the size limit L1
+    /// enforces (a config one byte over is L1-007 only, not read).
+    #[test]
+    fn check_reads_configs_up_to_the_limit() {
+        use crate::pack::{Context, Entry, EntryKind, PackTree, validate};
+        let manifest = r#"{ "schema_version": 1, "version": "1.0.0", "name": { "en": "F" }, "license": "MIT",
+  "components": [ { "id": "bar", "slot": "yasb", "name": { "en": "Bar" }, "tool": { "name": "yasb", "version": ">=2.0.0, <3.0.0" }, "path": "components/bar" } ] }"#;
+        let run = |config: Vec<u8>| {
+            let e = |p: &str, k, b: Vec<u8>| Entry {
+                path: p.to_owned(),
+                kind: k,
+                bytes: b,
+            };
+            let tree = PackTree {
+                entries: vec![
+                    e("components", EntryKind::Dir, Vec::new()),
+                    e("components/bar", EntryKind::Dir, Vec::new()),
+                    e("components/bar/config.yaml", EntryKind::File, config),
+                    e(
+                        "components/bar/styles.css",
+                        EntryKind::File,
+                        b".a { }\n".to_vec(),
+                    ),
+                    e(
+                        "winrice.json",
+                        EntryKind::File,
+                        manifest.as_bytes().to_vec(),
+                    ),
+                ],
+            };
+            validate(&tree, &Context::current()).findings
+        };
+        let padded = |len: usize| {
+            let mut b = b"a: &x 1\n#".to_vec();
+            b.resize(len - 1, b'x');
+            b.push(b'\n');
+            b
+        };
+        let f = run(padded(MAX_CONFIG));
+        let l2: Vec<_> = f.iter().filter(|f| f.rule == "L2-004").collect();
+        assert_eq!(l2.len(), 1, "{f:?}");
+        assert_eq!(l2[0].path.as_deref(), Some("a"));
+        let f = run(padded(MAX_CONFIG + 1));
+        assert!(f.iter().all(|f| !f.rule.starts_with("L2")), "{f:?}");
+        let f = run(b"&x a: 1\n".to_vec());
+        assert_eq!(
+            f.iter()
+                .find(|f| f.rule == "L2-004")
+                .and_then(|f| f.path.clone()),
+            None
+        );
     }
 
     #[test]
