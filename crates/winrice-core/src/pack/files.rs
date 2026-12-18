@@ -217,9 +217,9 @@ fn component_entry(
                 out.push(finding("L1-006", Severity::Error, owner, rel));
             }
             ["scripts"] if !is_file => {}
-            ["scripts", _, ..] => {} // below a subfolder already reported
             [_] if is_file => out.push(finding("L1-004", Severity::Error, owner, rel)),
             [_] => out.push(finding("L1-006", Severity::Error, owner, rel)),
+            // Below a subfolder (of `scripts` too): that folder is reported.
             _ => {} // inside a folder already reported
         },
         "wallpaper" => match rest {
@@ -514,8 +514,19 @@ mod tests {
             ),
             ("components/walls/one.png", PNG, MAX_WALLPAPER, "one.png"),
         ];
-        assert_eq!(MAX_CONFIG, 512 * 1024);
-        assert_eq!(MAX_WALLPAPER, 16 * 1024 * 1024);
+        // The limits themselves, written out (spec 004 §5.2).
+        assert_eq!(
+            [
+                MAX_CONFIG,
+                MAX_STYLES,
+                MAX_ASSET,
+                MAX_PREVIEW,
+                MAX_WALLPAPER,
+                MAX_SCRIPT
+            ],
+            [512 << 10, 1 << 20, 4 << 20, 4 << 20, 16 << 20, 256 << 10]
+        );
+        assert_eq!((MAX_PACK_BYTES, MAX_PACK_FILES), (128 << 20, 1_000));
         for (path, head, max, rel) in cases {
             let at = run(vec![f(path, &sized(head, *max))]);
             assert!(
