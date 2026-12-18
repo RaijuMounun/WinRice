@@ -89,7 +89,6 @@ pub fn check(tree: &PackTree, manifest: &Manifest, out: &mut Builder) {
                     out.push(Finding::new("L1-012", Severity::Info).file(&e.path));
                 }
             }
-            ["preview" | "components", ..] if segs.len() == 1 => {}
             [top, ..] if *top != "preview" && *top != "components" => {
                 if ignored_dirs.insert(*top) {
                     out.push(Finding::new("L1-012", Severity::Info).path(&format!("{top}/")));
@@ -206,7 +205,6 @@ fn component_entry(
                     out.push(finding("L1-004", Severity::Error, owner, rel));
                 }
             }
-            ["scripts"] if !is_file => {}
             ["scripts", _] if is_file => {
                 if SCRIPTS.contains(&e.as_str()) {
                     size(bytes, MAX_SCRIPT, owner, rel, out);
@@ -218,7 +216,8 @@ fn component_entry(
             ["scripts", ..] if !is_file && rest.len() == 2 => {
                 out.push(finding("L1-006", Severity::Error, owner, rel));
             }
-            ["scripts", ..] => {} // below a subfolder already reported
+            ["scripts"] if !is_file => {}
+            ["scripts", _, ..] => {} // below a subfolder already reported
             [_] if is_file => out.push(finding("L1-004", Severity::Error, owner, rel)),
             [_] => out.push(finding("L1-006", Severity::Error, owner, rel)),
             _ => {} // inside a folder already reported
@@ -408,5 +407,330 @@ mod tests {
         assert_eq!(ext("a/B.PNG"), "png");
         assert_eq!(ext("a/.env"), "");
         assert_eq!(ext("LICENSE"), "");
+    }
+    // --- Tests that kill the mutants the 2026-12-18 baseline missed --------
+
+    use crate::pack::{Context, Entry, validate};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const MANIFEST: &str = r#"{ "schema_version": 1, "version": "1.0.0", "name": { "en": "F" }, "license": "MIT", "preview": ["preview/desktop.png"],
+  "components": [ { "id": "bar", "slot": "yasb", "name": { "en": "Bar" }, "tool": { "name": "yasb", "version": ">=2.0.0, <3.0.0" }, "path": "components/bar" },
+                  { "id": "walls", "slot": "wallpaper", "name": { "en": "Walls" }, "path": "components/walls" } ] }"#;
+
+    fn f(path: &str, bytes: &[u8]) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            kind: EntryKind::File,
+            bytes: bytes.to_vec(),
+        }
+    }
+    fn d(path: &str) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            kind: EntryKind::Dir,
+            bytes: Vec::new(),
+        }
+    }
+    /// `len` bytes that start with `head`.
+    fn sized(head: &[u8], len: usize) -> Vec<u8> {
+        let mut b = head.to_vec();
+        b.resize(len, b' ');
+        b
+    }
+
+    /// A valid two-component pack (the files below are 5 and count toward
+    /// L1-008), minus `drop`, plus `extra`; findings as `RULE@where`.
+    fn run_with(drop: &[&str], extra: Vec<Entry>) -> Vec<String> {
+        let mut entries = vec![
+            f("winrice.json", MANIFEST.as_bytes()),
+            d("preview"),
+            f("preview/desktop.png", PNG),
+            d("components"),
+            d("components/bar"),
+            f("components/bar/config.yaml", b"a: 1\n"),
+            f("components/bar/styles.css", b".a { }\n"),
+            d("components/walls"),
+            f("components/walls/one.png", PNG),
+        ];
+        entries.retain(|e| !drop.contains(&e.path.as_str()));
+        for x in extra {
+            entries.retain(|e| e.path != x.path);
+            entries.push(x);
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let report = validate(&PackTree { entries }, &Context::current());
+        let mut v: Vec<String> = report
+            .findings
+            .iter()
+            .map(|f| {
+                let at = f.file.as_deref().or(f.path.as_deref()).unwrap_or("");
+                format!("{}@{at}", f.rule)
+            })
+            .collect();
+        v.sort();
+        v
+    }
+    fn run(extra: Vec<Entry>) -> Vec<String> {
+        run_with(&[], extra)
+    }
+
+    #[test]
+    fn the_base_pack_is_clean() {
+        assert_eq!(run(Vec::new()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn size_limits_hold_at_their_exact_value() {
+        let cases: &[(&str, &[u8], usize, &str)] = &[
+            (
+                "components/bar/config.yaml",
+                b"a: 1\n#",
+                MAX_CONFIG,
+                "config.yaml",
+            ),
+            (
+                "components/bar/styles.css",
+                b".a { }\n",
+                MAX_STYLES,
+                "styles.css",
+            ),
+            (
+                "components/bar/assets/i.png",
+                PNG,
+                MAX_ASSET,
+                "assets/i.png",
+            ),
+            (
+                "components/bar/scripts/s.ps1",
+                b"#",
+                MAX_SCRIPT,
+                "scripts/s.ps1",
+            ),
+            (
+                "preview/desktop.png",
+                PNG,
+                MAX_PREVIEW,
+                "preview/desktop.png",
+            ),
+            ("components/walls/one.png", PNG, MAX_WALLPAPER, "one.png"),
+        ];
+        assert_eq!(MAX_CONFIG, 512 * 1024);
+        assert_eq!(MAX_WALLPAPER, 16 * 1024 * 1024);
+        for (path, head, max, rel) in cases {
+            let at = run(vec![f(path, &sized(head, *max))]);
+            assert!(
+                at.iter().all(|x| !x.starts_with("L1-007")),
+                "{path}: {at:?}"
+            );
+            let over = run(vec![f(path, &sized(head, max + 1))]);
+            assert!(over.contains(&format!("L1-007@{rel}")), "{path}: {over:?}");
+        }
+    }
+
+    #[test]
+    fn pack_totals_count_every_placed_file() {
+        // 5 base files; fill to exactly MAX_PACK_FILES with assets.
+        let mut fill = vec![d("components/bar/assets")];
+        for i in 0..MAX_PACK_FILES - 6 {
+            fill.push(f(&format!("components/bar/assets/{i}.png"), PNG));
+        }
+        let at = |x: Entry| {
+            let mut v = fill.clone();
+            v.push(x);
+            run(v)
+        };
+        let ok = at(f("README.md", b"x"));
+        assert!(ok.iter().all(|x| !x.starts_with("L1-008")), "{ok:?}");
+        for extra in [
+            f("LICENSE", b"x"),
+            f("preview/two.png", PNG),
+            f("components/walls/two.png", PNG),
+        ] {
+            let mut v = fill.clone();
+            v.push(f("README.md", b"x"));
+            let name = extra.path.clone();
+            v.push(extra);
+            assert!(run(v).iter().any(|x| x.starts_with("L1-008")), "{name}");
+        }
+        // Bytes: the base pack plus a README that reaches the limit exactly.
+        let base: usize = MANIFEST.len() + PNG.len() * 2 + b"a: 1\n".len() + b".a { }\n".len();
+        let readme = |n: usize| f("README.md", &vec![b'x'; n]);
+        let ok = run(vec![readme(MAX_PACK_BYTES - base)]);
+        assert!(ok.iter().all(|x| !x.starts_with("L1-008")), "{ok:?}");
+        let mut big_preview = PNG.to_vec();
+        big_preview.push(0);
+        let mut big_wall = PNG.to_vec();
+        big_wall.push(0);
+        for extra in [
+            readme(MAX_PACK_BYTES - base + 1),
+            f("preview/desktop.png", &big_preview),
+            f("components/walls/one.png", &big_wall),
+        ] {
+            let mut v = vec![readme(MAX_PACK_BYTES - base)];
+            let name = extra.path.clone();
+            if name != "README.md" {
+                v.push(extra);
+            } else {
+                v = vec![extra];
+            }
+            assert!(run(v).iter().any(|x| x.starts_with("L1-008")), "{name}");
+        }
+    }
+
+    #[test]
+    fn preview_files_are_checked() {
+        assert_eq!(
+            run(vec![f("preview/a.gif", b"GIF89a")]),
+            ["L1-004@preview/a.gif"]
+        );
+        assert_eq!(
+            run(vec![d("preview/sub"), f("preview/sub/a.png", PNG)]),
+            ["L1-004@preview/sub/a.png"]
+        );
+        assert_eq!(
+            run(vec![f("preview/b.png", b"nope")]),
+            ["L1-009@preview/b.png"]
+        );
+    }
+
+    #[test]
+    fn loose_files_and_odd_folders_are_placed_right() {
+        assert_eq!(
+            run(vec![f("components/readme.txt", b"x")]),
+            ["L1-012@components/readme.txt"]
+        );
+        assert_eq!(
+            run_with(
+                &["components/bar/config.yaml"],
+                vec![d("components/bar/config.yaml")]
+            ),
+            ["L1-005@config.yaml", "L1-006@config.yaml"]
+        );
+        assert_eq!(
+            run_with(
+                &["components/bar/styles.css"],
+                vec![d("components/bar/styles.css")]
+            ),
+            ["L1-005@styles.css", "L1-006@styles.css"]
+        );
+        assert_eq!(
+            run(vec![f("components/bar/scripts", b"x")]),
+            ["L1-004@scripts"]
+        );
+        assert_eq!(
+            run(vec![
+                d("components/bar/scripts"),
+                f("components/bar/scripts/s.ps1", b"#")
+            ]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            run(vec![
+                d("components/bar/scripts"),
+                d("components/bar/scripts/sub"),
+                d("components/bar/scripts/sub/deeper"),
+                f("components/bar/scripts/sub/a.ps1", b"#"),
+            ]),
+            ["L1-006@scripts/sub"]
+        );
+    }
+
+    #[test]
+    fn wallpaper_components_are_checked() {
+        assert_eq!(
+            run(vec![f("components/walls/a.txt", b"x")]),
+            ["L1-004@a.txt"]
+        );
+        assert_eq!(
+            run(vec![f("components/walls/b.png", b"nope")]),
+            ["L1-009@b.png"]
+        );
+        assert_eq!(run(vec![d("components/walls/sub")]), ["L1-006@sub"]);
+        let no_image = ["components/walls/one.png"];
+        assert_eq!(run_with(&no_image, Vec::new()), ["L1-005@"]);
+        assert_eq!(
+            run_with(&no_image, vec![d("components/walls/x.png")]),
+            ["L1-005@", "L1-006@x.png"]
+        );
+        assert_eq!(
+            run_with(
+                &no_image,
+                vec![
+                    d("components/walls/sub"),
+                    f("components/walls/sub/a.png", PNG)
+                ]
+            ),
+            ["L1-005@", "L1-006@sub"]
+        );
+    }
+
+    #[test]
+    fn name_limits_hold_at_their_exact_value() {
+        let long = |n: usize| format!("components/bar/assets/{}.png", "a".repeat(n - 26));
+        assert_eq!(long(MAX_PATH_CHARS).chars().count(), MAX_PATH_CHARS);
+        let ok = run(vec![
+            d("components/bar/assets"),
+            f(&long(MAX_PATH_CHARS), PNG),
+        ]);
+        assert!(ok.iter().all(|x| !x.starts_with("L1-003")), "{ok:?}");
+        let bad = run(vec![
+            d("components/bar/assets"),
+            f(&long(MAX_PATH_CHARS + 1), PNG),
+        ]);
+        assert!(bad.iter().any(|x| x.starts_with("L1-003")), "{bad:?}");
+        let deep = |n: usize| {
+            let mut p = "components/bar/assets".to_owned();
+            while p.split('/').count() < n {
+                p.push_str("/d");
+            }
+            p + "/i.png"
+        };
+        assert_eq!(deep(MAX_DEPTH).split('/').count(), MAX_DEPTH + 1);
+        assert!(
+            run(vec![f(&deep(MAX_DEPTH), PNG)])
+                .iter()
+                .all(|x| !x.starts_with("L1-003"))
+        );
+        assert!(
+            run(vec![f(&deep(MAX_DEPTH + 1), PNG)])
+                .iter()
+                .any(|x| x.starts_with("L1-003"))
+        );
+    }
+
+    #[test]
+    fn image_magic_bytes() {
+        let webp = |len: usize| sized(b"RIFF\0\0\0\0WEBP", len);
+        let good: &[(&str, Vec<u8>)] = &[
+            ("a.jpg", b"\xFF\xD8\xFF".to_vec()),
+            ("a.jpeg", b"\xFF\xD8\xFF".to_vec()),
+            ("a.webp", webp(12)),
+            ("a.gif", b"GIF87a".to_vec()),
+            ("b.gif", b"GIF89a".to_vec()),
+            ("a.ico", b"\x00\x00\x01\x00".to_vec()),
+        ];
+        let bad: &[(&str, Vec<u8>)] = &[
+            ("a.jpg", PNG.to_vec()),
+            ("a.jpeg", PNG.to_vec()),
+            ("a.webp", b"RIFF\0\0\0\0WEBX".to_vec()),
+            ("b.webp", b"RIFX\0\0\0\0WEBP".to_vec()),
+            ("c.webp", b"RIFF\0\0\0\0WEB".to_vec()),
+            ("a.gif", b"GIF88a".to_vec()),
+            ("a.ico", PNG.to_vec()),
+        ];
+        for (name, bytes) in good {
+            let r = run(vec![
+                d("components/bar/assets"),
+                f(&format!("components/bar/assets/{name}"), bytes),
+            ]);
+            assert_eq!(r, Vec::<String>::new(), "{name}");
+        }
+        for (name, bytes) in bad {
+            let r = run(vec![
+                d("components/bar/assets"),
+                f(&format!("components/bar/assets/{name}"), bytes),
+            ]);
+            assert_eq!(r, [format!("L1-009@assets/{name}")], "{name}");
+        }
     }
 }
