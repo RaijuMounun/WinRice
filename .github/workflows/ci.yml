@@ -48,11 +48,14 @@ jobs:
       - run: cargo test -p winrice-core --locked
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").
-  # A surviving mutant fails the job: add a test, or exclude it in
-  # .cargo/mutants.toml with the reason in a comment.
+  # A surviving mutant (exit 2) or a timeout (exit 3) fails the job: add a
+  # test, or exclude the mutant in .cargo/mutants.toml with the reason in a
+  # comment. Windows, like the baseline: some mutants are only caught by the
+  # real-Win32 contract tests. One job at a time: those tests share the test
+  # registry key.
   mutants:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,9 +63,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-mutants
-      - run: git diff "origin/${{ github.base_ref }}...HEAD" -- crates/winrice-core > pr.diff
-      - run: cargo mutants -p winrice-core --in-diff pr.diff --no-shuffle -j 2 -vV
+          tool: cargo-mutants@27.1.0
+      - shell: bash
+        env:
+          BASE: ${{ github.base_ref }}
+        run: git diff "origin/$BASE...HEAD" -- crates/winrice-core > pr.diff
+      - run: cargo mutants -p winrice-core --in-diff pr.diff --no-shuffle -j 1 --minimum-test-timeout 60 -vV
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

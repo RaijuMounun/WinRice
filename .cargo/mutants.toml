@@ -5,6 +5,7 @@
 exclude_globs = [
   "crates/winrice-core/src/sys/fake.rs",
   "crates/winrice-core/src/sys/win32.rs",
+  # The last two matter only for workspace-wide runs (CI uses -p winrice-core).
   "vendor/**",
   "src-tauri/**",
 ]
