@@ -44,3 +44,40 @@ impl PackTree {
             && self.file(path).is_none()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(path: &str, kind: EntryKind) -> Entry {
+        Entry {
+            path: path.to_owned(),
+            kind,
+            bytes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn folders_are_listed_or_implied() {
+        let t = PackTree {
+            entries: vec![
+                e("a", EntryKind::Dir),
+                e("b/c.txt", EntryKind::File),
+                e("f", EntryKind::File),
+                e("ab", EntryKind::Dir),
+                e("l", EntryKind::Link),
+            ],
+        };
+        assert!(t.is_dir("a"), "listed");
+        assert!(t.is_dir("b"), "parent of an entry");
+        assert!(!t.is_dir("f"), "a file");
+        assert!(!t.is_dir("x"), "absent");
+        assert!(!t.is_dir("l"), "a link is not a folder");
+        assert!(!t.is_dir("a/b"), "no such child");
+        assert!(!t.is_dir("c"), "not a prefix match on names");
+        let shadowed = PackTree {
+            entries: vec![e("g", EntryKind::File), e("g/h", EntryKind::File)],
+        };
+        assert!(!shadowed.is_dir("g"), "a file of the same name wins");
+    }
+}

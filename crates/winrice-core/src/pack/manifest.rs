@@ -107,7 +107,7 @@ pub fn check(tree: &PackTree, ctx: &Context, out: &mut Builder) -> Option<Manife
         .and_then(serde_json::Value::as_u64)
     {
         Some(1) => {}
-        Some(v) if v > 1 => {
+        Some(v @ 2..) => {
             out.push(pack("MF-004").arg("schema_version", v).arg("supported", 1));
             return None;
         }
@@ -399,5 +399,192 @@ mod tests {
         assert_eq!(reason("^3.1").as_deref(), Some("not_yet"));
         assert_eq!(reason(">=2.1.0").as_deref(), Some("excludes_pin"));
         assert_eq!(reason("<2.0.0").as_deref(), Some("excludes_pin"));
+    }
+
+    // --- Tests that kill the mutants the 2026-12-18 baseline missed --------
+
+    use crate::pack::{Entry, validate};
+
+    /// Validates a pack whose manifest has `components` and `extra` fields
+    /// spliced in; returns `(rule, reason)` of the MF findings.
+    fn mf(top: &str, component: &str) -> Vec<(String, String)> {
+        let json = format!(
+            r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "F" }}, "license": "MIT"{top},
+  "components": [ {{ "id": "bar", "slot": "yasb", "name": {{ "en": "Bar" }}, "tool": {{ "name": "yasb", "version": ">=2.0.0, <3.0.0" }}, "path": "components/bar"{component} }} ] }}"#
+        );
+        manifest_findings(json.into_bytes())
+    }
+
+    fn manifest_findings(json: Vec<u8>) -> Vec<(String, String)> {
+        let e = |p: &str, k: EntryKind, b: &[u8]| Entry {
+            path: p.to_owned(),
+            kind: k,
+            bytes: b.to_vec(),
+        };
+        let mut entries = vec![
+            e("winrice.json", EntryKind::File, &json),
+            e("components", EntryKind::Dir, b""),
+            e("components/bar", EntryKind::Dir, b""),
+            e("components/bar/config.yaml", EntryKind::File, b"a: 1\n"),
+            e("components/bar/styles.css", EntryKind::File, b".a { }\n"),
+            e("preview", EntryKind::Dir, b""),
+        ];
+        for i in 0..9 {
+            entries.push(e(
+                &format!("preview/{i}.png"),
+                EntryKind::File,
+                b"\x89PNG\r\n\x1a\n",
+            ));
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        validate(&PackTree { entries }, &Context::current())
+            .findings
+            .iter()
+            .filter(|f| f.rule.starts_with("MF"))
+            .map(|f| {
+                (
+                    f.rule.to_owned(),
+                    f.args.get("reason").cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    fn rules(v: &[(String, String)]) -> Vec<&str> {
+        v.iter().map(|(r, _)| r.as_str()).collect()
+    }
+
+    #[test]
+    fn the_base_manifest_is_clean() {
+        assert_eq!(mf("", ""), Vec::new());
+    }
+
+    #[test]
+    fn manifest_size_limit_holds_at_its_exact_value() {
+        assert_eq!(MAX_BYTES, 64 << 10);
+        let base = r#"{ "schema_version": 1, "version": "1.0.0", "name": { "en": "F" }, "license": "MIT",
+  "components": [ { "id": "bar", "slot": "yasb", "name": { "en": "Bar" }, "tool": { "name": "yasb", "version": ">=2.0.0, <3.0.0" }, "path": "components/bar" } ] }"#;
+        let padded = |n: usize| {
+            let mut b = base.as_bytes().to_vec();
+            b.resize(n, b' ');
+            b
+        };
+        assert_eq!(manifest_findings(padded(MAX_BYTES)), Vec::new());
+        assert_eq!(rules(&manifest_findings(padded(MAX_BYTES + 1))), ["MF-002"]);
+    }
+
+    #[test]
+    fn schema_versions() {
+        let v = |n: &str| {
+            let json = format!(
+                r#"{{ "schema_version": {n}, "version": "1.0.0", "name": {{ "en": "F" }}, "license": "MIT", "components": [] }}"#
+            );
+            rules(&manifest_findings(json.into_bytes()))
+                .first()
+                .map(|s| (*s).to_owned())
+        };
+        assert_eq!(v("0").as_deref(), Some("MF-003"));
+        assert_eq!(v("2").as_deref(), Some("MF-004"));
+    }
+
+    #[test]
+    fn component_paths_have_one_folder_under_components() {
+        for path in [
+            "components/",
+            "components/bar/x",
+            "components/.",
+            "components/..",
+            "components\\\\bar",
+        ] {
+            let json_path = format!(r#", "path": "{path}""#);
+            // The later "path" key would be a duplicate; build the component by hand.
+            let got = manifest_findings(
+                format!(
+                    r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "F" }}, "license": "MIT",
+  "components": [ {{ "id": "bar", "slot": "yasb", "name": {{ "en": "Bar" }}, "tool": {{ "name": "yasb", "version": ">=2.0.0, <3.0.0" }}{json_path} }} ] }}"#
+                )
+                .into_bytes(),
+            );
+            assert!(
+                got.contains(&("MF-009".to_owned(), "shape".to_owned())),
+                "{path}: {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fonts_on_the_allowlist_pass() {
+        assert_eq!(
+            mf("", r#", "fonts": ["JetBrainsMono Nerd Font"]"#),
+            Vec::new()
+        );
+        assert_eq!(
+            rules(&mf("", r#", "fonts": ["Comic Sans MS"]"#)),
+            ["MF-010"]
+        );
+    }
+
+    #[test]
+    fn preview_count_holds_at_its_exact_value() {
+        let list = |n: usize| {
+            let items: Vec<String> = (0..n).map(|i| format!("\"preview/{i}.png\"")).collect();
+            format!(r#", "preview": [{}]"#, items.join(", "))
+        };
+        assert_eq!(mf(&list(MAX_PREVIEWS), ""), Vec::new());
+        assert_eq!(
+            mf(&list(MAX_PREVIEWS + 1), ""),
+            [("MF-011".to_owned(), "count".to_owned())]
+        );
+    }
+
+    #[test]
+    fn text_length_holds_at_its_exact_value() {
+        let name = |n: usize| format!(r#", "description": {{ "en": "{}" }}"#, "é".repeat(n));
+        assert_eq!(mf(&name(MAX_DESCRIPTION), ""), Vec::new());
+        assert_eq!(
+            mf(&name(MAX_DESCRIPTION + 1), ""),
+            [("MF-005".to_owned(), "length".to_owned())]
+        );
+    }
+
+    #[test]
+    fn name_length_holds_at_its_exact_value() {
+        let n = |k: usize| "é".repeat(k);
+        let pack = |k: usize| {
+            manifest_findings(format!(r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "{}" }}, "license": "MIT", "components": [] }}"#, n(k)).into_bytes())
+        };
+        assert!(
+            !pack(MAX_NAME)
+                .iter()
+                .any(|(r, why)| r == "MF-005" && why == "length")
+        );
+        assert!(pack(MAX_NAME + 1).contains(&("MF-005".to_owned(), "length".to_owned())));
+        let comp = |k: usize| {
+            manifest_findings(format!(r#"{{ "schema_version": 1, "version": "1.0.0", "name": {{ "en": "F" }}, "license": "MIT",
+  "components": [ {{ "id": "bar", "slot": "yasb", "name": {{ "en": "{}" }}, "tool": {{ "name": "yasb", "version": ">=2.0.0, <3.0.0" }}, "path": "components/bar" }} ] }}"#, n(k)).into_bytes())
+        };
+        assert_eq!(comp(MAX_NAME), Vec::new());
+        assert!(comp(MAX_NAME + 1).contains(&("MF-005".to_owned(), "length".to_owned())));
+    }
+
+    #[test]
+    fn ids_and_languages() {
+        assert!(valid_id("a-b1"));
+        assert!(valid_id(&"a".repeat(32)));
+        for bad in ["", "Bar", "a_b", "a b"] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+        assert!(!valid_id(&"a".repeat(33)));
+        for good in ["en", "tur", "pt-BR"] {
+            assert!(valid_lang(good), "{good}");
+        }
+        for bad in ["e", "engl", "EN", "pt-br", "pt-BRA", "pt-B"] {
+            assert!(!valid_lang(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_range_below_the_pin_only_excludes_it() {
+        assert_eq!(reason(">=1.0.0, <2.0.0").as_deref(), Some("excludes_pin"));
     }
 }

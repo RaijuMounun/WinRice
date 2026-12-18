@@ -47,9 +47,6 @@ impl<'de> Visitor<'de> for StrictVisitor {
     fn visit_str<E>(self, v: &str) -> Result<Value, E> {
         Ok(Value::String(v.to_owned()))
     }
-    fn visit_string<E>(self, v: String) -> Result<Value, E> {
-        Ok(Value::String(v))
-    }
     fn visit_unit<E>(self) -> Result<Value, E> {
         Ok(Value::Null)
     }
@@ -93,6 +90,17 @@ mod tests {
     fn a_bom_is_skipped() {
         let v = parse_strict(b"\xEF\xBB\xBF{\"a\": 1}").expect("bom");
         assert_eq!(v["a"], 1);
+    }
+
+    #[test]
+    fn every_kind_of_value_keeps_its_value() {
+        let v =
+            parse_strict(br#"{"i": -7, "u": 7, "f": 1.5, "b": true, "n": null, "s": "a\u0042"}"#)
+                .expect("valid");
+        assert_eq!(
+            v,
+            serde_json::json!({ "i": -7, "u": 7, "f": 1.5, "b": true, "n": null, "s": "aB" })
+        );
     }
 
     #[test]

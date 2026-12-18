@@ -215,3 +215,32 @@ impl Builder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(n: usize) -> Report {
+        let mut b = Builder::default();
+        for i in 0..n {
+            b.push(Finding::new("L1-012", Severity::Info).file(&format!("f{i:05}")));
+        }
+        b.finish(None)
+    }
+
+    #[test]
+    fn findings_are_cut_at_the_limit_with_a_note() {
+        assert_eq!(with(MAX_FINDINGS).findings.len(), MAX_FINDINGS);
+        assert!(
+            with(MAX_FINDINGS)
+                .findings
+                .iter()
+                .all(|f| f.rule != "REPORT-CUT")
+        );
+        let r = with(MAX_FINDINGS + 3);
+        assert_eq!(r.findings.len(), MAX_FINDINGS + 1);
+        let cut = r.findings.last().expect("note");
+        assert_eq!(cut.rule, "REPORT-CUT");
+        assert_eq!(cut.args.get("more").map(String::as_str), Some("3"));
+    }
+}
