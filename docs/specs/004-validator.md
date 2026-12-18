@@ -143,7 +143,10 @@ The exact resolver patterns are copied from PyYAML 6.0.3 `resolver.py` (YASB pin
 
 | Id | Checks | Outcome | Fixture |
 | :- | :- | :- | :- |
-| DP-001 | A key in YASB's deprecation registry for the pinned version (`deprecation.py`, research §2) is removed, as YASB itself drops it on load | remove (info) | `dp-001-gallery-deprecated` |
+| DP-001 | A key in YASB's deprecation registry for the pinned version is removed, as YASB itself drops it on load | remove (info) | `dp-001-gallery-deprecated` |
+| DP-002 | A key in the registry's rename list moves to its new name; if the new key is already there, the old one is removed and the new one kept, as YASB does | rewrite (info) | `dp-002-volume-icons` |
+
+The registry and its rules are in `docs/research/2026-12-18-yasb-deprecation.md`. It is applied the way YASB applies it, not by YAML path: every mapping the pinned `schema.json` types as one of its `$defs` (the root counts as `YasbConfig`; a widget's `options` take the `$def` of the `*Entry` whose `type` const matches) gets the global entries plus that class's scoped ones, and a key that is a property of that `$def` is never touched (so `animation` stays where a model defines it). A mapping the schema can't type (an unknown widget type) is left to L3-001. DP runs on the typed tree after L2 and before L3, so it ships with step 4, which brings `schema.json`. The registry is a table in the code, copied from the pinned version with a test per entry.
 
 ### 5.5 L3 Schema (spec 001 §6)
 
