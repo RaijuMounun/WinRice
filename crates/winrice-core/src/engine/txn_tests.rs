@@ -588,4 +588,12 @@ fn rows_are_stamped_with_the_clock() {
         )
         .expect("generation");
     assert_eq!(generation, now);
+    let journal: i64 = conn
+        .query_row(
+            "SELECT started_at FROM journal ORDER BY txn DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("journal");
+    assert_eq!(journal, now);
 }

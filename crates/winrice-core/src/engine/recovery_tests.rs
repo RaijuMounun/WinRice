@@ -708,8 +708,9 @@ type CrashCase =
 
 /// After a crash nothing else can happen in a real process, so every
 /// operation must stop with the crash itself: never record it as "this
-/// resource is unreadable" or carry on. Kills the `crashed(&e)` guard
-/// mutants the 2026-12-18 mutation baseline missed.
+/// resource is unreadable" or carry on. Guards every crash path
+/// against regressions. The `crashed()` guards turned off survive it only
+/// because a later call always follows (see `.cargo/mutants.toml`).
 #[test]
 fn a_crash_always_stops_the_operation() {
     let cases: [(&str, CrashCase); 4] = [
@@ -822,7 +823,9 @@ fn an_unreadable_backup_after_a_crash_needs_repair() {
         };
         // Put on the step it belongs to, so the user sees which file.
         assert!(
-            info.pending.iter().any(|(key, _)| key.ends_with("config.yaml")),
+            info.pending
+                .iter()
+                .any(|(key, _)| key.ends_with("config.yaml")),
             "{info:?}"
         );
         w.fake.clear_faults();
