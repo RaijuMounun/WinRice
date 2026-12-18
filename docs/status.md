@@ -4,7 +4,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Now (2026-12-18)
 
-- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 and 3a of 9 done (manifest rules, file rules L1, YAML L2, fixture harness, `winrice validate`). Next: step 3b, deprecated keys (DP-001), then step 4, L3 schema.
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 and 3a of 9 done (manifest rules, file rules L1, YAML L2, fixture harness, `winrice validate`). Next: step 4, L3 schema with the deprecated-key rules DP-001 and DP-002 (decisions 2026-12-18).
 - **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
 - **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
 
