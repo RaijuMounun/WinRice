@@ -862,13 +862,20 @@ mod tests {
         // The root mapping is depth 1, so 63 nested lists reach 64.
         assert_eq!(rules(&format!("a: {}\n", nest(63))), ok);
         assert_eq!(rules(&format!("a: {}\n", nest(64))), ["L2-010"]);
+        // A key starts one level below its mapping, like a value.
+        assert!(!rules(&format!("? {}\n: x\n", nest(63))).contains(&"L2-010"));
         assert!(rules(&format!("? {}\n: x\n", nest(64))).contains(&"L2-010"));
         assert_eq!(rules(&format!("a: \"{}\"\n", "x".repeat(MAX_SCALAR))), ok);
+        // Kills `64 * 1024` mutated to `64 + 1024`.
         assert_eq!(rules(&format!("a: \"{}\"\n", "x".repeat(2_000))), ok);
         // Root, key and list are three nodes.
         let list = |n: usize| format!("a: [{}]\n", vec!["1"; n].join(","));
         assert_eq!(rules(&list(MAX_NODES - 3)), ok);
         assert_eq!(rules(&list(MAX_NODES - 2)), ["L2-011"]);
+        // Block mappings count keys and values too: root + 2 per pair.
+        let pairs = |n: usize| (0..n).map(|i| format!("k{i}: 1\n")).collect::<String>();
+        assert_eq!(rules(&pairs((MAX_NODES - 1) / 2)), ok);
+        assert_eq!(rules(&pairs((MAX_NODES - 1) / 2 + 1)), ["L2-011"]);
     }
 
     #[test]
