@@ -1,0 +1,11 @@
+# cargo-mutants settings (docs/decisions.md, "Quality plan", 2026-12-18).
+# The test double and the real-Windows layer are not mutated: fake.rs is test
+# code, and win32.rs is checked by tests that touch the real test registry
+# key, which parallel mutant runs would share.
+exclude_globs = [
+  "crates/winrice-core/src/sys/fake.rs",
+  "crates/winrice-core/src/sys/win32.rs",
+  "vendor/**",
+  "src-tauri/**",
+]
+timeout_multiplier = 3.0

@@ -23,6 +23,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-18: Mutation testing in CI; first baseline
+- **CI:** the `mutants` job runs `cargo mutants --in-diff` on each PR's changes to `winrice-core`; a surviving mutant fails it. The way out is a test, or an exclusion in `.cargo/mutants.toml` with its reason in a comment, so the reason stays next to the code and the next full run doesn't report it again (ai-playbook's rule of the same day, which replaces "a reason in the PR").
+- **Not mutated:** `sys/fake.rs` (test code) and `sys/win32.rs` (its tests use the real test registry key, which parallel runs would share; it is covered by the Windows integration tests).
+- **Baseline (full run, 27 minutes, 8 jobs):** 1,218 mutants; 565 caught, 159 missed, 11 timeouts, 483 unviable; score 78%. Missed by area: validator 122 (`files.rs` 55, `yaml.rs` 31, `manifest.rs` 20, rest 16), engine 37. List: `docs/reviews/2026-12-18-mutants-baseline-missed.txt`.
+- **Plan:** close the missed mutants area by area, one PR each, validator first (it is the trust boundary): `yaml.rs` and `winname`, then `files.rs`, then the other `pack` files, then the engine. Each later full run is recorded in the milestone review.
+
 ## 2026-12-18: Quality plan (after the codebase quality score discussion)
 The user approved all of these; order and placement are mine.
 - **Test strength, systematic:** `cargo-mutants` (mutation testing) and `cargo-llvm-cov` (coverage). Every PR runs `cargo mutants --in-diff` on the changed code in CI; a surviving mutant in `engine` or `pack` needs a test or a written reason in the PR. A full run happens at each milestone boundary, its score recorded in that milestone's review. Next PR, before M2 step 3b.
