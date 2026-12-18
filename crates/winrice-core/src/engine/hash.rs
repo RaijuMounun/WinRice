@@ -21,7 +21,7 @@ impl Hash {
         for (i, pair) in hex.as_bytes().chunks(2).enumerate() {
             let hi = nibble(pair[0])?;
             let lo = nibble(pair[1])?;
-            out[i] = hi << 4 | lo;
+            out[i] = (hi << 4) + lo;
         }
         Some(Self(out))
     }
@@ -77,5 +77,11 @@ mod tests {
         assert_eq!(Hash::parse(&hex[1..]), None);
         assert_eq!(Hash::parse(&hex.to_uppercase()), None, "lowercase only");
         assert_eq!(Hash::parse(&format!("{}g", &hex[1..])), None);
+    }
+
+    #[test]
+    fn debug_shows_the_hex() {
+        let h = Hash::of(b"x");
+        assert_eq!(format!("{h:?}"), format!("Hash({})", h.to_hex()));
     }
 }

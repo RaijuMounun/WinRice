@@ -674,3 +674,190 @@ fn leftover_backups_of_an_undone_step_prove_nothing() {
     }
     assert!(checked > 0, "some crash fell after the undo of config.yaml");
 }
+
+/// Faults that make an apply roll back and leave its transaction open
+/// ("needs repair"): the registry write fails, then undoing `a.css` fails.
+fn rollback_faults(w: &World) {
+    w.fake.inject(
+        r"HKCU\Software\WinRice-Test\Run|YASB",
+        FaultOn::Write,
+        SysError::AccessDenied,
+        None,
+    );
+    w.fake.inject_after(
+        r"C:\u\roaming\yasb\themes\a.css",
+        FaultOn::Write,
+        SysError::AccessDenied,
+        1,
+        None,
+    );
+}
+
+/// Arms a crash `n` calls after this point, if any; returns the call count
+/// now, to measure the operation's own calls.
+fn arm(w: &World, crash: Option<(u64, CrashPoint)>) -> u64 {
+    let base = w.fake.calls();
+    if let Some((n, point)) = crash {
+        w.fake.crash_at(base + n, point);
+    }
+    base
+}
+
+type CrashCase =
+    fn(&World, &mut Connection, Option<(u64, CrashPoint)>) -> (EngineResult<String>, u64);
+
+/// After a crash nothing else can happen in a real process, so every
+/// operation must stop with the crash itself: never record it as "this
+/// resource is unreadable" or carry on. Kills the `crashed(&e)` guard
+/// mutants the 2026-12-18 mutation baseline missed.
+#[test]
+fn a_crash_always_stops_the_operation() {
+    let cases: [(&str, CrashCase); 4] = [
+        ("apply with rollback", |w, conn, crash| {
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            rollback_faults(w);
+            let base = arm(w, crash);
+            let r = apply(conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+            (r.map(|o| format!("{o:?}")), w.fake.calls() - base)
+        }),
+        ("keep as is", |w, conn, crash| {
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            rollback_faults(w);
+            apply(conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+            w.fake.clear_faults();
+            // Held for good: the unreadable-file path runs too.
+            std::mem::forget(w.fake.hold(Path::new(r"C:\u\roaming\yasb\themes\a.css")));
+            let base = arm(w, crash);
+            let r = keep_as_is(conn, w.sys(), &store);
+            (r.map(|o| format!("{o:?}")), w.fake.calls() - base)
+        }),
+        ("drift check", |w, conn, crash| {
+            let store = w.store();
+            let (plan, target) = w.plan(&store);
+            apply(conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+            w.fake
+                .put_file(r"C:\u\roaming\yasb\themes\a.css", b"changed by the user");
+            std::mem::forget(w.fake.hold(Path::new(r"C:\u\roaming\yasb\config.yaml")));
+            let base = arm(w, crash);
+            let r = crate::engine::history::check_drift(conn, w.sys(), &store);
+            (r.map(|o| format!("{o:?}")), w.fake.calls() - base)
+        }),
+        (
+            "recovery after a crash in the rollback",
+            |w, conn, crash| {
+                let store = w.store();
+                let (plan, target) = w.plan(&store);
+                rollback_faults(w);
+                // A crash late in the apply, during its undo, leaves ledger rows.
+                arm(w, Some((40, CrashPoint::AfterEffect)));
+                let _ = apply(conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+                w.fake.restart();
+                w.fake.clear_faults();
+                let base = arm(w, crash);
+                let r = recover(conn, w.sys(), &store);
+                (r.map(|o| format!("{o:?}")), w.fake.calls() - base)
+            },
+        ),
+    ];
+    for (what, case) in cases {
+        let calls = {
+            let w = World::new();
+            let mut conn = db::open_in_memory().expect("db");
+            case(&w, &mut conn, None).1
+        };
+        assert!(calls > 0, "{what} makes system calls");
+        for n in 1..=calls {
+            for point in [CrashPoint::BeforeEffect, CrashPoint::AfterEffect] {
+                let w = World::new();
+                let mut conn = db::open_in_memory().expect("db");
+                let (r, _) = case(&w, &mut conn, Some((n, point)));
+                if w.fake.has_crashed() {
+                    assert!(
+                        matches!(&r, Err(e) if txn::crashed(e)),
+                        "{what}: crash at call {n} {point:?} gave {r:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A crash right after a replace stopped halfway leaves the old content only
+/// in the backup. If recovery can't read that backup, the transaction needs
+/// repair; recovery doesn't stop with the error, and doesn't guess.
+#[test]
+fn an_unreadable_backup_after_a_crash_needs_repair() {
+    const CONFIG: &str = r"C:\u\roaming\yasb\config.yaml";
+    let forward = |w: &World| {
+        w.fake
+            .inject(CONFIG, FaultOn::Write, SysError::ReplaceIncomplete, Some(1));
+    };
+    let backup = r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old";
+    let mut checked = 0;
+    for n in 1..200 {
+        let w = World::new();
+        let store = w.store();
+        let (plan, target) = w.plan(&store);
+        let mut conn = db::open_in_memory().expect("db");
+        forward(&w);
+        w.fake.crash_at(n, CrashPoint::AfterEffect);
+        let _ = apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target));
+        if !w.fake.has_crashed() {
+            break;
+        }
+        w.fake.restart();
+        w.fake.clear_faults();
+        // Only the crash that leaves the replace half done.
+        if w.fake.file(backup).is_none() || w.fake.file(CONFIG).is_some() {
+            continue;
+        }
+        checked += 1;
+        w.fake
+            .inject(backup, FaultOn::Any, SysError::AccessDenied, None);
+        let result = recover(&mut conn, w.sys(), &store).expect("recover");
+        let Recovery::NeedsRepair(info) = &result else {
+            panic!("{result:?}");
+        };
+        // Put on the step it belongs to, so the user sees which file.
+        assert!(
+            info.pending.iter().any(|(key, _)| key.ends_with("config.yaml")),
+            "{info:?}"
+        );
+        w.fake.clear_faults();
+        assert!(w.fake.file(backup).is_some(), "the backup is kept");
+    }
+    assert!(checked > 0, "a crash left the replace half done");
+}
+
+/// A temp file still held at the next start stays in the ledger for the
+/// start after that; recovery doesn't fail because of it.
+#[test]
+fn a_still_held_temp_waits_for_a_later_start() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let backup = r"C:\u\roaming\yasb\.config.yaml.wr-1-2.old";
+    w.fake
+        .inject_after(backup, FaultOn::Write, SysError::SharingViolation, 1, None);
+    apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply");
+    let ledger = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT count(*) FROM app_ledger", [], |r| r.get(0))
+            .expect("count")
+    };
+    assert_eq!(ledger(&conn), 1);
+    assert_eq!(
+        recover(&mut conn, w.sys(), &store).expect("recover"),
+        Recovery::Clean
+    );
+    assert_eq!(ledger(&conn), 1, "still held: kept for later");
+    w.fake.clear_faults();
+    assert_eq!(
+        recover(&mut conn, w.sys(), &store).expect("recover"),
+        Recovery::Clean
+    );
+    assert_eq!(ledger(&conn), 0, "deleted once free");
+    assert!(w.fake.file(backup).is_none());
+}

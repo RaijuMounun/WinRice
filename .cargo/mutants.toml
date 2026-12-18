@@ -18,4 +18,13 @@ exclude_re = [
   "StrictVisitor>::expecting",
   # `visit_unit` returns `Value::Null`, which is also `Value::default()`.
   "StrictVisitor>::visit_unit",
+  # Only removing a folder or a key reports `NotEmpty`, so the guard that
+  # checks for those two step kinds in `undo` is always true when reached.
+  "match guard matches!\\(inverse\\.kind",
+  # The fake's crash is sticky: every call after it fails with `Crashed`
+  # too, so a `crashed()` guard turned off still ends the operation with the
+  # crash at its next system call (`a_crash_always_stops_the_operation`
+  # crashes at every call). The guards only make it stop sooner, as a dead
+  # process would.
+  "match guard crashed\\(&e(rror)?\\) with false",
 ]

@@ -562,3 +562,30 @@ fn a_commit_flushes_what_it_touched_first() {
         assert!(log.contains(flushed), "{flushed} in\n{log}");
     }
 }
+
+/// Generations and journal rows carry the clock's time in seconds.
+#[test]
+fn rows_are_stamped_with_the_clock() {
+    let w = World::new();
+    let store = w.store();
+    let (plan, target) = w.plan(&store);
+    let mut conn = db::open_in_memory().expect("db");
+    let Outcome::Committed { seq, .. } =
+        apply(&mut conn, w.sys(), &store, &req(&plan, &plan.hash, &target)).expect("apply")
+    else {
+        panic!("not committed");
+    };
+    let now = crate::sys::Clock::now(&w.fake)
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs() as i64;
+    assert!(now > 1, "the fake clock starts well after 1970");
+    let generation: i64 = conn
+        .query_row(
+            "SELECT created_at FROM generations WHERE seq = ?1",
+            [seq],
+            |r| r.get(0),
+        )
+        .expect("generation");
+    assert_eq!(generation, now);
+}

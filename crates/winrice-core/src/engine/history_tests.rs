@@ -575,3 +575,19 @@ fn a_folder_with_foreign_files_is_kept_and_reported() {
     restore(&mut conn, &w, &store, None);
     assert_eq!(user_side(&w), pristine);
 }
+
+#[test]
+fn retention_of_zero_is_refused_and_one_is_kept() {
+    let conn = db::open_in_memory().expect("db");
+    let set = |v: &str| {
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('retention', ?1)",
+            [v],
+        )
+        .expect("set");
+    };
+    set("1");
+    assert_eq!(retention(&conn).expect("one"), 1);
+    set("0");
+    assert!(retention(&conn).is_err());
+}

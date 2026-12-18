@@ -157,12 +157,16 @@ pub fn schema_version(conn: &Connection) -> EngineResult<Option<i64>> {
 
 fn migrate(conn: &mut Connection) -> EngineResult<()> {
     match schema_version(conn)? {
-        Some(SCHEMA_VERSION) => Ok(()),
-        Some(found) if found > SCHEMA_VERSION => Err(EngineError::SchemaTooNew {
-            found,
-            known: SCHEMA_VERSION,
-        }),
-        Some(found) => Err(EngineError::BadState(format!("unknown schema {found}"))),
+        Some(found) => match found.cmp(&SCHEMA_VERSION) {
+            std::cmp::Ordering::Equal => Ok(()),
+            std::cmp::Ordering::Greater => Err(EngineError::SchemaTooNew {
+                found,
+                known: SCHEMA_VERSION,
+            }),
+            std::cmp::Ordering::Less => {
+                Err(EngineError::BadState(format!("unknown schema {found}")))
+            }
+        },
         None => {
             // One transaction: a crash leaves either no schema or all of it.
             let tx = conn.transaction()?;
@@ -314,5 +318,29 @@ mod tests {
                 .is_err(),
             "an open transaction's target is kept"
         );
+    }
+
+    #[test]
+    fn other_schema_versions_are_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("winrice.db");
+        let set = |v: &str| {
+            let conn = open(&path).expect("open");
+            conn.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+                [v],
+            )
+            .expect("update");
+        };
+        set(&(SCHEMA_VERSION + 1).to_string());
+        assert!(matches!(open(&path), Err(EngineError::SchemaTooNew { .. })));
+        let conn = rusqlite::Connection::open(&path).expect("raw");
+        conn.execute(
+            "UPDATE meta SET value = '0' WHERE key = 'schema_version'",
+            [],
+        )
+        .expect("update");
+        drop(conn);
+        assert!(matches!(open(&path), Err(EngineError::BadState(_))));
     }
 }

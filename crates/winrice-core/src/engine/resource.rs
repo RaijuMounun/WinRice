@@ -683,4 +683,65 @@ mod tests {
         let d = ResourceKey::parse(r"dir:{Profile}\a").expect("d");
         assert!(d.accepts(&ResourceState::Dir));
     }
+
+    #[test]
+    fn parents_ordering_and_hashing() {
+        let k = |s: &str| ResourceKey::parse(s).expect(s);
+        let p = |s: &str| VPath::parse(s).expect(s);
+        assert!(p(r"{Profile}\a").parent().is_none());
+        assert_eq!(
+            p(r"{Profile}\a\b").parent().map(|x| x.to_string()),
+            Some(r"{Profile}\a".into())
+        );
+        let a = k(r"file:{Profile}\a");
+        let b = k(r"file:{Profile}\B");
+        assert!(a < b && b > a, "ordered by the folded text");
+        assert_eq!(a.partial_cmp(&b), Some(std::cmp::Ordering::Less));
+        let hash = |x: &ResourceKey| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            x.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash(&a), hash(&k(r"file:{Profile}\A")), "case-folded");
+        assert_ne!(hash(&a), hash(&b));
+    }
+
+    #[test]
+    fn braces_are_refused_in_a_path_part() {
+        for s in [
+            r"file:{Profile}\a{b",
+            r"file:{Profile}\a}b",
+            r"dir:{Profile}\x\{y}",
+        ] {
+            assert!(ResourceKey::parse(s).is_err(), "{s}");
+        }
+        assert_eq!(
+            check_name("a{b"),
+            Err("character not allowed in a file name")
+        );
+    }
+
+    #[test]
+    fn every_registry_kind_round_trips_through_the_database_text() {
+        use crate::sys::{RegKind, RegValue};
+        for kind in [
+            RegKind::Sz,
+            RegKind::ExpandSz,
+            RegKind::MultiSz,
+            RegKind::Dword,
+            RegKind::Qword,
+            RegKind::Binary,
+        ] {
+            let s = ResourceState::RegValue(RegValue {
+                kind,
+                data: vec![1, 0, 0, 0, 0, 0, 0, 0],
+            });
+            assert_eq!(
+                ResourceState::from_db(&s.to_db()),
+                Some(s.clone()),
+                "{kind:?}"
+            );
+        }
+    }
 }

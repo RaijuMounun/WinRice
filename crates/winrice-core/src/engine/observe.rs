@@ -470,4 +470,77 @@ mod tests {
         assert_eq!(store.get(&hash).expect("stored"), b"bar: 1");
         assert_eq!(snap[&keys[2]], ResourceState::Absent);
     }
+
+    /// A key is removed only when every subkey in it goes too; a subkey the
+    /// target doesn't remove keeps it (kills the baseline's missed mutants
+    /// in `foreign_entries`).
+    #[test]
+    fn a_key_with_a_subkey_that_stays_is_kept() {
+        let fake = setup();
+        let roots = roots();
+        let sys = Sys {
+            fs: &fake,
+            reg: &fake,
+            clock: &fake,
+            roots: &roots,
+        };
+        let base = r"Software\WinRice-Test\K";
+        fake.add_key_all(&HkcuKey::new(&format!(r"{base}\Goes")).expect("key"));
+        fake.add_key_all(&HkcuKey::new(&format!(r"{base}\Stays")).expect("key"));
+        let key = k(&format!(r"regkey:HKCU\{base}"));
+        let goes = k(&format!(r"regkey:HKCU\{base}\Goes"));
+        let stays = k(&format!(r"regkey:HKCU\{base}\Stays"));
+        let current: Snapshot = [
+            (key.clone(), ResourceState::RegKey),
+            (goes.clone(), ResourceState::RegKey),
+            (stays.clone(), ResourceState::RegKey),
+        ]
+        .into();
+        // Only `Goes` and the key itself are removed.
+        let mut target: Snapshot = [
+            (key.clone(), ResourceState::Absent),
+            (goes.clone(), ResourceState::Absent),
+        ]
+        .into();
+        let kept = keep_occupied(sys, &current, &mut target).expect("keep");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].key, key);
+        assert_eq!(kept[0].foreign, ["Stays"]);
+        assert_eq!(target[&key], ResourceState::RegKey);
+        // Both subkeys removed: nothing is kept.
+        let mut target: Snapshot = [
+            (key.clone(), ResourceState::Absent),
+            (goes, ResourceState::Absent),
+            (stays, ResourceState::Absent),
+        ]
+        .into();
+        assert!(
+            keep_occupied(sys, &current, &mut target)
+                .expect("keep")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn file_size_limit_holds_at_its_exact_value() {
+        let fake = setup();
+        let roots = roots();
+        let sys = Sys {
+            fs: &fake,
+            reg: &fake,
+            clock: &fake,
+            roots: &roots,
+        };
+        let key = k(r"file:{RoamingAppData}\yasb\big.png");
+        fake.put_file(r"C:\u\roaming\yasb\big.png", &vec![1; MAX_BLOB as usize]);
+        assert!(observe(sys, &key).is_ok());
+        fake.put_file(
+            r"C:\u\roaming\yasb\big.png",
+            &vec![1; MAX_BLOB as usize + 1],
+        );
+        assert!(matches!(
+            observe(sys, &key),
+            Err(EngineError::TooLarge { .. })
+        ));
+    }
 }
