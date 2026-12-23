@@ -1,0 +1,6 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w: "yasb.clock.ClockWidget"

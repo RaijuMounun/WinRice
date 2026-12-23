@@ -1,0 +1,1 @@
+{ "pack": "ok", "findings": [], "components": { "bar": { "verdict": "rejected", "findings": ["L3-003@config.yaml:11", "L3-003@config.yaml:7"] } } }

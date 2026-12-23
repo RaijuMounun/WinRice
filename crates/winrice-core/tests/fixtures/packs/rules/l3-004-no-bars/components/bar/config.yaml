@@ -1,0 +1,9 @@
+bars:
+  main:
+    enabled: false
+    widgets:
+      left: ["clock"]
+widgets:
+  clock:
+    type: "yasb.clock.ClockWidget"
+    options: {}

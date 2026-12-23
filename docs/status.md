@@ -4,7 +4,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Now (2026-12-18)
 
-- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 and 3a of 9 done (manifest rules, file rules L1, YAML L2, fixture harness, `winrice validate`). Next: step 4, L3 schema with the deprecated-key rules DP-001 and DP-002 (decisions 2026-12-18).
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 and 3a of 9 done (manifest rules, file rules L1, YAML L2, fixture harness, `winrice validate`). Step 4 (L3 schema with DP-001, DP-002, L3-006, L3-007) in review; L3-005 comes with stripping. Next: step 5, L4 commands and policy.
 - **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
 - **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
 
@@ -28,6 +28,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Open items
 
+- **YASB's Python validators (M2, before step 9):** `docs/research/2026-12-23-yasb-python-validators.md` lists 9; 4 refuse input the schema lets through (bar `width`, audio visualizer `edge_fade` and `freq_min < freq_max`, unique quick-action ids) and 2 `time` fields. Three rewrite old input the schema refuses (`servers` string list, the VSCode icon keys, which DP now drops before YASB would copy them into `icons`, and notes `copy_icon`). Each becomes a rule or a recorded difference in a later M2 step.
 - **Quality plan (2026-12-18):** mutation testing runs on every PR (`--in-diff`) and the baseline's missed mutants are all closed (decisions 2026-12-18); coverage (`cargo-llvm-cov`) still to add; PR reviews run in a fresh subagent; security reviews at the end of M2 and before M4; Windows end-to-end CLI tests in M2.5.
 1. **Registry symbolic links** (due with spec 005): refuse `REG_LINK` keys at every level before packs or the adapter can name registry keys.
 2. **VM no-op baseline:** 43 rows of Windows background noise from 2026-12-18 need allowlist entries.
