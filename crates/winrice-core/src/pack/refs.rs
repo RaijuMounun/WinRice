@@ -184,22 +184,20 @@ fn on_cycles(widgets: &[(String, Node)]) -> Vec<bool> {
         if order[root] != usize::MAX {
             continue;
         }
-        order[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
         let mut work = vec![(root, 0)];
         while let Some(top) = work.last_mut() {
             let (v, e) = *top;
+            // Entered here only, the first time it is on top.
+            if order[v] == usize::MAX {
+                order[v] = next;
+                low[v] = next;
+                next += 1;
+                stack.push(v);
+                on_stack[v] = true;
+            }
             if let Some(&w) = adj[v].get(e) {
                 top.1 += 1;
                 if order[w] == usize::MAX {
-                    order[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
                     work.push((w, 0));
                 } else if on_stack[w] {
                     low[v] = low[v].min(order[w]);
@@ -312,7 +310,7 @@ mod tests {
                 "  g{i}:\n    type: \"{G}\"\n    options:\n      widgets: [\"g{next}\"]\n"
             ));
         }
-        let open = src.replace(&format!("[\"g0\"]"), "[]");
+        let open = src.replace("[\"g0\"]", "[]");
         let found = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(move || (run(&src).len(), run(&open).len()))

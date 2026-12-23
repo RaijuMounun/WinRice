@@ -519,11 +519,7 @@ pub fn short(path: &str) -> String {
     if path.len() <= MAX_PATH {
         return path.to_owned();
     }
-    let mut cut = MAX_PATH;
-    while !path.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}…", &path[..cut])
+    format!("{}…", &path[..path.floor_char_boundary(MAX_PATH)])
 }
 
 /// `path.key`, capped: a long key can't make every path below it long
