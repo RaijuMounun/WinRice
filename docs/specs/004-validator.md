@@ -1,6 +1,6 @@
 # Spec 004: Validator rules and fixtures (milestone M2)
 
-Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user.
+Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user.
 Inputs: spec 001 (§3 layout, §4 manifest, §6 validator, §7 consent, §11 acceptance), spec 002 (F3, F4), spec 003 (§11 CLI conventions, §13), ADR 0005 §4, ADR 0006, ADR 0007 §2, ADR 0009 (levels 4 and 6), ADR 0010 §2–3, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N"), `docs/research/2026-12-04-m0-spikes.md` §5 (cited as "spike 5"), `docs/milestones.md` M2.
 
 Where this spec makes a choice the sources don't make, the user approved it on 2026-12-15; the bigger ones are listed in section 15.
@@ -157,6 +157,8 @@ The registry and its rules are in `docs/research/2026-12-18-yasb-deprecation.md`
 | L3-003 | Every grouper `widgets[]` name exists; no grouper contains itself, directly or through other groupers | error | `l3-003-grouper-cycle` |
 | L3-004 | At least one enabled bar (YASB exits with no bars, research §1) | error | `l3-004-no-bars` |
 | L3-005 | After stripping (section 6.2), both outputs pass L3-001…004. If the without-commands output fails, the component becomes `consent_only` and the finding names the reason; if the with-commands output fails, it is a validator bug and the component is rejected | info / error | `strip-customwidget-only-widget` |
+| L3-006 | A widget entry key other than `type` and `options` is removed (YASB's widget builder ignores it) | remove | `l3-006-entry-extra-key` |
+| L3-007 | A widget entry without `options` gets `options: {}`, as YASB reads it | info | `l3-007-entry-without-options` |
 
 WinRice may be stricter than YASB here (JSON Schema doesn't do pydantic's lax coercions such as `"5"` for an int), never looser.
 
@@ -166,11 +168,11 @@ WinRice may be stricter than YASB here (JSON Schema doesn't do pydantic's lax co
 - **Self-check:** a test checks every `default` in the pinned file against its own property's schema (YASB validates defaults, so they must pass).
 - **Widget entries:** each value of `widgets` must be a mapping with a string `type`; otherwise one L3-001 finding says what the entry is (`null`, a scalar, a list, no `type`, a non-string `type`). The `*Entry` branch whose `type` const matches is the only one checked, so its findings are exact (`widgets.clock.options.foo: unknown key`, with the line); a type no branch matches is one finding naming the type. Fixtures: `l3-001-unknown-widget-type`, `l3-001-widget-not-a-mapping`, `l3-001-widget-without-type`.
 - **Other `anyOf`s** (11 shapes in 2.0.9, each branch a different kind of node): the branch whose `type` matches the node's kind is checked (`integer` and `number` both match a number); if none matches, one finding: "expected one of X, Y".
-- **Entry keys (open, for the user):** YASB's widget builder reads only `type` and `options` (`options` defaulting to `{}`), so it ignores other keys and accepts a missing `options`, while the schema requires `options`.
+- **Entry keys (user, 2026-12-23):** WinRice does what YASB's widget builder does, which reads only `type` and `options` (`options` defaulting to `{}`): other keys are removed (L3-006) and a missing `options` is written as `{}` (L3-007) before the entry is checked, so the schema's `required: options` never fires.
 - **Bounds:** the walk follows the tree, which L2 capped at depth 64 and 50,000 nodes, and each `$ref` it follows either consumes a tree level or is refused at load (above), so it can't loop.
 - **Shared:** the same loaded schema types the mappings for DP-001 and DP-002 (section 5.4).
 - **Tests:** a synthetic schema per keyword, at its boundaries (`exclusiveMinimum` at the value and above, `minimum` on a number below and at, `maxItems` at n and n + 1, a `required` key that is present but `null`), so mutation testing has something to kill. The fuzz target gets a dictionary of the 59 widget type strings, so random input reaches the option checks.
-- **Known gap (open, for the user):** `schema.json` doesn't hold YASB's Python validators (`field_validator`, `model_validator`); for example `bar.py` refuses `width: "abc"` that the schema types only as a string. Until each one is a rule, WinRice can pass a config YASB refuses to load (YASB then loads no config at all).
+- **Known gap (user, 2026-12-23):** `schema.json` doesn't hold YASB's Python validators (`field_validator`, `model_validator`); for example `bar.py` refuses `width: "abc"` that the schema types only as a string, and a refused config makes YASB load no config at all. Step 4 lists every such validator in the pinned version in a research note; the ones that refuse input become L3 rules in a later M2 step, before the gallery differential test (step 9). Until then WinRice can pass a config YASB refuses.
 
 ### 5.6 L4 Commands and policy (spec 001 §6 L4, §7; research §3, §4, §11.3)
 

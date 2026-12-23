@@ -23,6 +23,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-23: L3 with WinRice's own schema checker; widget entries read as YASB reads them
+The user approved these; spec 004 §5.5 amended after an independent spec review (Opus, 7 findings, all applied).
+- **Own checker, not a crate:** the pinned `schema.json` uses 15 keywords; the checker supports exactly those and refuses to load anything else, so a YASB bump with a new keyword fails CI. Reasons: exact findings for a widget by its `type`, one schema walk shared with DP, no regex or URL dependencies at the trust boundary. Replaces spec 004 §15 item 17 and the ADR 0010 note of 2026-12-15.
+- **Widget entries:** keys other than `type` and `options` are removed (L3-006) and a missing `options` becomes `{}` (L3-007), as YASB's widget builder does, instead of rejecting real themes.
+- **YASB's Python validators** (`field_validator`, `model_validator`) aren't in `schema.json`: listed in step 4, turned into L3 rules in a later M2 step before the gallery test. A known gap until then.
+
 ## 2026-12-18: Deprecated keys applied as YASB applies them; DP-002 for renames
 The user approved the spec 004 change.
 - **Why:** YASB v2.0.9's registry (research `2026-12-18-yasb-deprecation.md`) is scoped to pydantic class names, not YAML paths, has two renames (`volume_icons` to `icons`, `maximised` to `maximized`), and never touches a key that is a real field of the model (the global `animation` stays where a model defines it). Matching it by path, or only removing, would drop settings YASB keeps.
