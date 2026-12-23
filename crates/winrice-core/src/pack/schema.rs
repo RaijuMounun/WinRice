@@ -290,7 +290,7 @@ impl Schema {
                 }
                 if let Some(item) = sn.items {
                     for (i, child) in items.iter_mut().enumerate() {
-                        self.walk(item, child, &format!("{path}[{i}]"), hits);
+                        self.walk(item, child, &short(&format!("{path}[{i}]")), hits);
                     }
                 }
             }
@@ -510,11 +510,29 @@ fn deprecations(
     *pairs = kept;
 }
 
+/// The longest path a finding keeps, in bytes (a cut one ends in `…`).
+pub const MAX_PATH: usize = 256;
+
+/// `path`, cut to [`MAX_PATH`] bytes on a character boundary.
+#[must_use]
+pub fn short(path: &str) -> String {
+    if path.len() <= MAX_PATH {
+        return path.to_owned();
+    }
+    let mut cut = MAX_PATH;
+    while !path.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &path[..cut])
+}
+
+/// `path.key`, capped: a long key can't make every path below it long
+/// (PR 13 review finding 3).
 fn join(path: &str, key: &str) -> String {
     if path.is_empty() {
-        key.to_owned()
+        short(key)
     } else {
-        format!("{path}.{key}")
+        short(&format!("{path}.{}", short(key)))
     }
 }
 

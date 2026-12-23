@@ -4,8 +4,9 @@
 //! anything else is L3-001's to report.
 
 use super::report::Severity;
-use super::schema::Hit;
+use super::schema::{Hit, short};
 use super::yaml::{Node, Value};
+use std::collections::{HashMap, HashSet};
 
 /// The widget type whose `options.widgets` names other widgets.
 const GROUPER: &str = "yasb.grouper.GrouperWidget";
@@ -48,7 +49,7 @@ fn hit(rule: &'static str, node: &Node, path: String, args: Vec<(&'static str, S
         severity: Severity::Error,
         line: node.line,
         column: node.column,
-        path,
+        path: short(&path),
         args,
     }
 }
@@ -60,7 +61,8 @@ pub fn check(root: &Node) -> Vec<Hit> {
         return Vec::new();
     };
     let widgets = map(get(top, "widgets"));
-    let defined = |name: &str| widgets.iter().any(|(k, _)| k == name);
+    let known: HashSet<&str> = widgets.iter().map(|(k, _)| k.as_str()).collect();
+    let defined = |name: &str| known.contains(name);
     let mut hits = Vec::new();
 
     // L3-002: what bars name exists.
@@ -71,13 +73,13 @@ pub fn check(root: &Node) -> Vec<Hit> {
             .iter()
             .map(|side| {
                 (
-                    format!("bars.{bar}.widgets.{side}"),
+                    short(&format!("bars.{}.widgets.{side}", short(bar))),
                     get(map(get(b, "widgets")), side),
                 )
             })
             .collect();
         lists.push((
-            format!("bars.{bar}.style_adaptive_exclude"),
+            short(&format!("bars.{}.style_adaptive_exclude", short(bar))),
             get(b, "style_adaptive_exclude"),
         ));
         for (path, list) in lists {
@@ -95,8 +97,9 @@ pub fn check(root: &Node) -> Vec<Hit> {
     }
 
     // L3-003: grouper members exist, and no grouper contains itself.
-    for (name, w) in widgets {
-        let path = format!("widgets.{name}.options.widgets");
+    let looped = on_cycles(widgets);
+    for ((name, w), looped) in widgets.iter().zip(looped) {
+        let path = short(&format!("widgets.{}.options.widgets", short(name)));
         for (i, n, member) in names(members(w)) {
             if !defined(member) {
                 hits.push(hit(
@@ -107,11 +110,11 @@ pub fn check(root: &Node) -> Vec<Hit> {
                 ));
             }
         }
-        if members(w).is_some() && reaches(widgets, name, name, &mut Vec::new()) {
+        if looped {
             hits.push(hit(
                 "L3-003",
                 w,
-                format!("widgets.{name}"),
+                format!("widgets.{}", short(name)),
                 vec![("cycle", name.clone())],
             ));
         }
@@ -151,17 +154,79 @@ fn members(w: &Node) -> Option<&Node> {
     }
 }
 
-/// Whether grouper `from` contains `target`, directly or through other
-/// groupers. `seen` stops at groupers already visited.
-fn reaches(widgets: &[(String, Node)], from: &str, target: &str, seen: &mut Vec<String>) -> bool {
-    if seen.iter().any(|s| s == from) {
-        return false;
+/// For each widget, whether it is a grouper on a cycle of groupers: in a
+/// strongly connected component of more than one, or containing itself.
+/// Tarjan's algorithm, iterative, over an index of the names, so a long
+/// chain costs linear time and no stack (PR 13 review findings 1 and 2).
+fn on_cycles(widgets: &[(String, Node)]) -> Vec<bool> {
+    let index: HashMap<&str, usize> = widgets
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _))| (k.as_str(), i))
+        .collect();
+    let adj: Vec<Vec<usize>> = widgets
+        .iter()
+        .map(|(_, w)| {
+            names(members(w))
+                .filter_map(|(_, _, m)| index.get(m).copied())
+                .filter(|&j| members(&widgets[j].1).is_some())
+                .collect()
+        })
+        .collect();
+    let n = adj.len();
+    let mut order = vec![usize::MAX; n];
+    let mut low = vec![0; n];
+    let mut on_stack = vec![false; n];
+    let mut stack = Vec::new();
+    let mut out = vec![false; n];
+    let mut next = 0;
+    for root in 0..n {
+        if order[root] != usize::MAX {
+            continue;
+        }
+        order[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        let mut work = vec![(root, 0)];
+        while let Some(top) = work.last_mut() {
+            let (v, e) = *top;
+            if let Some(&w) = adj[v].get(e) {
+                top.1 += 1;
+                if order[w] == usize::MAX {
+                    order[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    work.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(order[w]);
+                }
+                continue;
+            }
+            work.pop();
+            if let Some(&(p, _)) = work.last() {
+                low[p] = low[p].min(low[v]);
+            }
+            if low[v] == order[v] {
+                let mut component = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on_stack[w] = false;
+                    component.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                let looped = component.len() > 1 || adj[v].contains(&v);
+                for w in component {
+                    out[w] = looped;
+                }
+            }
+        }
     }
-    seen.push(from.to_owned());
-    let Some(w) = get(widgets, from) else {
-        return false;
-    };
-    names(members(w)).any(|(_, _, m)| m == target || reaches(widgets, m, target, seen))
+    out
 }
 
 #[cfg(test)]
@@ -233,5 +298,27 @@ mod tests {
             run("bars:\n  a: 5\nwidgets: {}\n").is_empty(),
             "a bar that isn't a mapping counts as enabled"
         );
+    }
+
+    /// PR 13 review findings 1 and 2: a long grouper chain is checked in
+    /// linear time and without recursion (a small stack would overflow).
+    #[test]
+    fn long_grouper_chains_are_cheap_and_shallow() {
+        let n = 5000;
+        let mut src = String::from("widgets:\n");
+        for i in 0..n {
+            let next = (i + 1) % n; // closed: every grouper is in the loop
+            src.push_str(&format!(
+                "  g{i}:\n    type: \"{G}\"\n    options:\n      widgets: [\"g{next}\"]\n"
+            ));
+        }
+        let open = src.replace(&format!("[\"g0\"]"), "[]");
+        let found = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || (run(&src).len(), run(&open).len()))
+            .expect("spawn")
+            .join()
+            .expect("no stack overflow");
+        assert_eq!(found, (n, 0), "all in the loop; an open chain has none");
     }
 }

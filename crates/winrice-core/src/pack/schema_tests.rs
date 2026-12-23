@@ -439,3 +439,41 @@ fn hits_carry_the_node_position() {
     let hits = s.check(&mut root);
     assert_eq!((hits[0].line, hits[0].column), (9, 13));
 }
+
+/// PR 13 review finding 3: a finding's path is capped, so a long key
+/// repeated in many findings can't multiply memory.
+#[test]
+fn finding_paths_are_capped() {
+    let key = "k".repeat(60_000);
+    let items = vec!["1"; 200].join(", ");
+    let src = format!("widgets: {{}}\nbars:\n  ? {key}\n  : widgets:\n      left: [{items}]\n");
+    let mut root = tree(&src);
+    let hits = pinned().expect("pinned").check(&mut root);
+    assert_eq!(hits.len(), 200);
+    assert!(
+        hits.iter().all(|h| h.path.len() <= MAX_PATH + 3),
+        "{}",
+        hits[0].path.len()
+    );
+    assert!(hits[0].path.starts_with("bars.kkk"));
+    assert!(hits[0].path.ends_with('…'));
+    let mut refs = tree(&format!(
+        "widgets: {{}}\nbars:\n  ? {key}\n  : widgets:\n      left: [\"a\", \"b\"]\n"
+    ));
+    let more = crate::pack::refs::check(&refs);
+    let _ = pinned().expect("pinned").check(&mut refs);
+    assert_eq!(more.len(), 2);
+    assert!(more.iter().all(|h| h.path.len() <= MAX_PATH + 3));
+    assert_eq!(short("abc"), "abc");
+    assert_eq!(short(&"é".repeat(200)).len(), MAX_PATH + 3);
+    assert_eq!(
+        short(&format!("a{}", "é".repeat(200))).len(),
+        MAX_PATH - 1 + 3,
+        "cut on a char boundary"
+    );
+    assert_eq!(
+        short(&"k".repeat(MAX_PATH)).len(),
+        MAX_PATH,
+        "at the limit: kept"
+    );
+}
