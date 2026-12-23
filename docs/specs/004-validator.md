@@ -160,6 +160,14 @@ The registry and its rules are in `docs/research/2026-12-18-yasb-deprecation.md`
 
 WinRice may be stricter than YASB here (JSON Schema doesn't do pydantic's lax coercions such as `"5"` for an int), never looser.
 
+**How L3-001 checks the schema (amended 2026-12-23).** WinRice's own checker in `pack::schema`, not a JSON Schema crate:
+- It reads the pinned `schema.json` once, shipped in the binary from `crates/winrice-core/data/yasb-2.0.9/` (its SHA-256 is recorded in the research note and checked by a test).
+- It supports exactly the keywords the pinned file uses: `$defs`, `$ref` (local `#/$defs/...` only), `type` (string or list), `properties`, `required`, `additionalProperties` (boolean or schema), `items`, `anyOf`, `const`, `enum`, `minimum`, `maximum`, `exclusiveMinimum`, `minItems`, `maxItems`; `default`, `title` and `description` are ignored. Loading a schema with any other keyword, or any other `$ref` form, fails with a validator error, and a test loads the pinned file, so a YASB bump that brings a new keyword fails CI instead of being skipped silently. Draft 2020-12 meaning applies (an `integer` accepts a float with no fraction).
+- **The widgets `anyOf`** is resolved by the entry's `type`: the `*Entry` branch whose `type` const matches is the only one checked, so the findings are that branch's (`widgets.clock.options.foo: unknown key`, with the line). A type no branch matches is one finding naming the type. Any other `anyOf` reports its closest branch: the one with the fewest findings, the first on a tie.
+- **Stricter than the file:** keys other than `type` and `options` in a widget entry are refused, though the `*Entry` objects don't set `additionalProperties: false`.
+- **Bounds:** the walk follows the tree, which L2 already capped at depth 64 and 50,000 nodes; `$ref` cycles in the schema can't loop, because each step goes one level down the tree.
+- The same loaded schema types the mappings for DP-001 and DP-002 (section 5.4).
+
 ### 5.6 L4 Commands and policy (spec 001 §6 L4, §7; research §3, §4, §11.3)
 
 Root keys:
@@ -443,7 +451,7 @@ Differences found while writing this spec; this spec follows the first-named sou
 14. **Cross-component references:** when only `bar` is installed and it points at `${COMPONENT:walls}`, `walls`' files are materialized without filling the wallpaper slot.
 15. **Exit codes:** `1` for both rejected and error.
 16. **Wallpaper images:** capped at 16 MiB; the store cap is unchanged.
-17. **JSON Schema library for L3:** a JSON Schema crate (for example `jsonschema`) with YASB's own `schema.json`; ADR 0010 has a dated note.
+17. **JSON Schema library for L3:** a JSON Schema crate (for example `jsonschema`) with YASB's own `schema.json`; ADR 0010 has a dated note. **Replaced 2026-12-23 (user):** WinRice's own checker for the keywords the pinned file uses (section 5.5): exact findings for the widget entry by `type`, one schema walk shared with DP, no regex or URL dependencies at the trust boundary, and a test that fails on a keyword it doesn't know.
 
 ## 16. Not decided here
 - How the report becomes a desired state, the materialized folder's exact keys, and the YASB health check (spec 005).
