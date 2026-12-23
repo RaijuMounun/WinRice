@@ -180,12 +180,18 @@ fn on_cycles(widgets: &[(String, Node)]) -> Vec<bool> {
     let mut stack = Vec::new();
     let mut out = vec![false; n];
     let mut next = 0;
+    // Each step advances one edge or leaves one node, so this many steps
+    // finish the walk; the bound only keeps a broken change from looping.
+    let mut steps = 0..adj.iter().map(|a| a.len() + 1).sum::<usize>();
     for root in 0..n {
         if order[root] != usize::MAX {
             continue;
         }
         let mut work = vec![(root, 0)];
         while let Some(top) = work.last_mut() {
+            if steps.next().is_none() {
+                break;
+            }
             let (v, e) = *top;
             // Entered here only, the first time it is on top.
             if order[v] == usize::MAX {
