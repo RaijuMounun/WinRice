@@ -1,0 +1,12 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      callbacks:
+        on_left: "toggle_label"
+komorebi:
+  start_command: "komorebic start --whkd"

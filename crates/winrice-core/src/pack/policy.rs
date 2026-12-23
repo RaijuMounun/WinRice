@@ -157,8 +157,9 @@ pub fn strip(root: &mut Node) {
             continue;
         };
         if let Some(cbs) = map_mut(options, "callbacks") {
-            for (_, cb) in cbs.iter_mut() {
-                if let Value::Str(s) = &cb.value
+            for (key, cb) in cbs.iter_mut() {
+                if key.starts_with("on_")
+                    && let Value::Str(s) = &cb.value
                     && matches!(classify(&ty, s), Class::Strip(_))
                 {
                     cb.value = Value::Str("do_nothing".to_owned());
@@ -170,9 +171,8 @@ pub fn strip(root: &mut Node) {
             ..
         }) = get_mut(options, "keybindings")
         {
-            bindings.retain(|b| {
-                !matches!(action(b).map(|a| classify(&ty, a)), Some(Class::Strip(_)))
-            });
+            bindings
+                .retain(|b| !matches!(action(b).map(|a| classify(&ty, a)), Some(Class::Strip(_))));
         }
     }
 }
@@ -228,9 +228,13 @@ fn root_keys(pairs: &mut Vec<(String, Node)>, found: &mut Found) {
                 continue;
             };
             let path = join(&join("", section), key);
-            found
-                .hits
-                .push(hit("L4-003", Severity::Strip, node, path.clone(), Vec::new()));
+            found.hits.push(hit(
+                "L4-003",
+                Severity::Strip,
+                node,
+                path.clone(),
+                Vec::new(),
+            ));
             found.commands.push(Draft {
                 kind: Kind::Command,
                 trigger: "tray-menu".to_owned(),
@@ -334,9 +338,10 @@ fn binding(
         _ => String::new(),
     };
     let set = key_set(&keys);
-    if !strong(&set) {
+    // A reserved shortcut is named as such even when it is also weak.
+    if RESERVED.iter().any(|r| key_set(r) == set) {
         found.hits.push(hit(
-            "L4-014",
+            "L4-015",
             Severity::Remove,
             b,
             path.to_owned(),
@@ -344,9 +349,9 @@ fn binding(
         ));
         return true;
     }
-    if RESERVED.iter().any(|r| key_set(r) == set) {
+    if !strong(&set) {
         found.hits.push(hit(
-            "L4-015",
+            "L4-014",
             Severity::Remove,
             b,
             path.to_owned(),
@@ -496,13 +501,14 @@ fn classify(ty: &str, s: &str) -> Class {
     match (ty, v, &t[1..]) {
         (_, _, []) => Class::Allowed,
         ("yasb.windows_desktops.WorkspaceWidget", "switch_desktop", [n])
-            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+            if (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) =>
         {
             Class::Allowed
         }
         ("yasb.weather.WeatherWidget" | "yasb.open_meteo.OpenMeteoWidget", "update_label", [n])
             if !n.is_empty()
-                && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
         {
             Class::Allowed
         }
@@ -554,7 +560,11 @@ pub fn risk(raw: &str) -> (Risk, Vec<&'static str>) {
         let t = t.rsplit(['\\', '/']).next().unwrap_or(t);
         t.strip_suffix(".exe").unwrap_or(t).to_owned()
     };
-    let param = |t: &str| t.strip_prefix('-').or_else(|| t.strip_prefix('/')).map(str::to_owned);
+    let param = |t: &str| {
+        t.strip_prefix('-')
+            .or_else(|| t.strip_prefix('/'))
+            .map(str::to_owned)
+    };
     let prefix_of = |p: &str, full: &str, min: usize| p.len() >= min && full.starts_with(p);
     let mut found = Vec::new();
     let download = low.contains("http://")
@@ -570,9 +580,9 @@ pub fn risk(raw: &str) -> (Risk, Vec<&'static str>) {
         found.push("download");
     }
     let encoded = low.contains("frombase64string")
-        || toks.iter().any(|t| {
-            param(t).is_some_and(|p| p == "ec" || prefix_of(&p, "encodedcommand", 1))
-        });
+        || toks
+            .iter()
+            .any(|t| param(t).is_some_and(|p| p == "ec" || prefix_of(&p, "encodedcommand", 1)));
     if encoded {
         found.push("encoded-powershell");
     }
@@ -606,7 +616,9 @@ fn env_var(s: &str) -> bool {
     let parts: Vec<&str> = s.split('%').collect();
     parts.len() >= 3
         && parts[1..parts.len() - 1].iter().any(|p| {
-            p.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            p.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
 }

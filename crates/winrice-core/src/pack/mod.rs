@@ -64,11 +64,11 @@ pub const RULES: &[&str] = &[
     "MF-010", "MF-011", "MF-012", "L1-001", "L1-002", "L1-003", "L1-004", "L1-005", "L1-006",
     "L1-007", "L1-008", "L1-009", "L1-011", "L1-012", "L2-001", "L2-002", "L2-003", "L2-004",
     "L2-005", "L2-006", "L2-007", "L2-008", "L2-009", "L2-010", "L2-011", "L2-012", "L2-013",
-    "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-005", "L3-006",
-    "L3-007", "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015",
-    "L4-033",
+    "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-006", "L3-007",
+    "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-033",
 ];
-// L4-010 has no finding: an allowed verb is simply kept (fixture
+// L3-005 is implemented; its fixture, a widget whose removal breaks the
+// config, comes with L4-020 (step 5b). L4-010 has no finding: an allowed verb is simply kept (fixture
 // `accept-appearance-only`).
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
@@ -234,7 +234,15 @@ fn digest(id: &str, list: &[Command]) -> Option<String> {
     }
     let rows: Vec<(&str, &str, Kind, &str, &str)> = list
         .iter()
-        .map(|c| (id, c.path.as_str(), c.kind, c.trigger.as_str(), c.raw.as_str()))
+        .map(|c| {
+            (
+                id,
+                c.path.as_str(),
+                c.kind,
+                c.trigger.as_str(),
+                c.raw.as_str(),
+            )
+        })
         .collect();
     let canonical = serde_json::to_string(&rows).unwrap_or_default();
     let hash = Sha256::digest(canonical.as_bytes());
@@ -298,5 +306,81 @@ mod tests {
                 .all(|f| f.component.as_deref() == Some("bar")
                     && f.file.as_deref() == Some("config.yaml"))
         );
+    }
+
+    /// A small schema in place of YASB's, to reach L3-005 (spec 004 §5.5).
+    fn small(update_check: &str) -> schema::Schema {
+        let src = r#"{"type": "object", "properties": {
+            "update_check": {"type": "UC"},
+            "widgets": {"type": "object", "additionalProperties": {"type": "object",
+                "properties": {"type": {"type": "string"}, "options": {"type": "object",
+                    "properties": {"callbacks": {"type": "object",
+                        "properties": {"on_left": {"type": "string", "enum": ["exec notepad", "toggle_label"]}}}}}}}}}}"#;
+        schema::Schema::load(&src.replace("UC", update_check)).expect("loads")
+    }
+
+    fn layer(schema: &schema::Schema, src: &str) -> report::Builder {
+        let root = yaml::read(src.as_bytes()).expect("yaml");
+        let mut out = report::Builder::default();
+        policy_layer(schema, "bar", root, &mut out);
+        out
+    }
+
+    const CLOCK: &str = "widgets:\n  w:\n    type: yasb.clock.ClockWidget\n    options:\n      callbacks:\n        on_left: ";
+
+    #[test]
+    fn a_without_commands_output_that_fails_l3_installs_only_with_commands() {
+        let out = layer(&small("boolean"), &format!("{CLOCK}exec notepad\n"));
+        let l3: Vec<_> = out.findings.iter().filter(|f| f.rule == "L3-005").collect();
+        assert_eq!(l3.len(), 1);
+        assert_eq!(l3[0].severity, Severity::Info);
+        assert_eq!(
+            l3[0].args.get("output").map(String::as_str),
+            Some("without")
+        );
+        assert_eq!(l3[0].args.get("rule").map(String::as_str), Some("L3-001"));
+        let c = &out.commands["bar"];
+        assert!(c.consent_only);
+        assert_eq!(c.list.len(), 1);
+    }
+
+    #[test]
+    fn no_commands_means_no_consent_only() {
+        let out = layer(&small("boolean"), &format!("{CLOCK}toggle_label\n"));
+        assert!(out.findings.iter().all(|f| f.rule != "L3-005"));
+        let c = &out.commands["bar"];
+        assert!(!c.consent_only && c.list.is_empty() && c.digest.is_none());
+    }
+
+    #[test]
+    fn a_with_commands_output_that_fails_l3_is_a_validator_bug() {
+        // L4-002 writes `update_check: false`, which this schema refuses.
+        let out = layer(&small("string"), &format!("{CLOCK}toggle_label\n"));
+        let l3: Vec<_> = out.findings.iter().filter(|f| f.rule == "L3-005").collect();
+        assert_eq!(l3.len(), 1);
+        assert_eq!(l3[0].severity, Severity::Error);
+        assert_eq!(l3[0].args.get("output").map(String::as_str), Some("with"));
+    }
+
+    /// The digest ignores lines but not commands (spec 004 §6.1).
+    #[test]
+    fn the_commands_digest_ignores_moved_lines_only() {
+        let schema = schema::pinned().expect("pinned");
+        let run = |src: &str| layer(schema, src).commands["bar"].clone();
+        let a = run(&format!("{CLOCK}exec notepad\n"));
+        let moved = run(&format!("\n\n{CLOCK}exec notepad\n"));
+        let changed = run(&format!("{CLOCK}exec calc\n"));
+        assert_eq!(a.list[0].line + 2, moved.list[0].line);
+        assert_eq!(a.digest, moved.digest);
+        assert_ne!(a.digest, changed.digest);
+        let d = a.digest.expect("digest");
+        assert_eq!(d.len(), 64);
+        assert!(
+            d.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(a.list[0].id, "cmd-1");
+        assert_eq!(a.losing.len(), 1);
+        assert_eq!(a.losing[0].effects, [Effect::CallbackNeutralized]);
     }
 }

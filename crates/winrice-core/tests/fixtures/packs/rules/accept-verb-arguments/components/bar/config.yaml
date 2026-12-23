@@ -1,0 +1,10 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.windows_desktops.WorkspaceWidget"
+    options:
+      callbacks:
+        on_left: "switch_desktop 2"
