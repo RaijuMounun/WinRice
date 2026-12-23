@@ -437,35 +437,29 @@ fn tokens(s: &str) -> Vec<String> {
     }
     let c: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < c.len() {
-        if c[i] == ' ' {
-            i += 1;
+    let mut rest: &[char] = &c;
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == ' ' {
+            rest = tail;
             continue;
         }
         // `".+?"`: a quote, at least one character that isn't a newline,
-        // and the nearest quote after it.
-        if c[i] == '"' {
-            let close = c
-                .iter()
-                .enumerate()
-                .skip(i + 1)
-                .take_while(|(_, ch)| **ch != '\n')
+        // and the nearest quote after it; otherwise `[^ ]+`.
+        let quoted = if first == '"' {
+            tail.iter()
+                .take_while(|ch| **ch != '\n')
                 .skip(1)
-                .find(|(_, ch)| **ch == '"')
-                .map(|(j, _)| j);
-            if let Some(j) = close {
-                out.push(c[i..=j].iter().collect::<String>());
-                i = j + 1;
-                continue;
-            }
-        }
-        // `[^ ]+`
-        let start = i;
-        while i < c.len() && c[i] != ' ' {
-            i += 1;
-        }
-        out.push(c[start..i].iter().collect());
+                .position(|ch| *ch == '"')
+                .map(|p| p + 3)
+        } else {
+            None
+        };
+        let len =
+            quoted.unwrap_or_else(|| rest.iter().position(|ch| *ch == ' ').unwrap_or(rest.len()));
+        // Never zero, so the loop always moves on.
+        let (token, after) = rest.split_at(len.max(1));
+        out.push(token.iter().collect::<String>());
+        rest = after;
     }
     out.into_iter()
         .map(|t| t.trim_matches('"').to_owned())
@@ -495,7 +489,7 @@ fn classify(ty: &str, s: &str) -> Class {
         || v.starts_with("delete_")
         || v.starts_with("move_window_")
         || OBS.contains(&v);
-    if window || !(v == "default" || v == "do_nothing" || has_verb(ty, v)) {
+    if window || !has_verb(ty, v) {
         return Class::Strip(Kind::Action);
     }
     match (ty, v, &t[1..]) {
@@ -541,7 +535,8 @@ fn named(t: &[String]) -> Option<String> {
     }
 }
 
-/// Whether YASB 2.0.9's widget type registers this verb.
+/// Whether YASB 2.0.9's widget type registers this verb (the table holds
+/// the base verbs `default`, `do_nothing` and `exec` of every type).
 fn has_verb(ty: &str, verb: &str) -> bool {
     static TABLE: std::sync::OnceLock<BTreeMap<String, Vec<String>>> = std::sync::OnceLock::new();
     TABLE

@@ -169,6 +169,11 @@ fn named_actions_match_exactly() {
         Some("exec cmd /c start ms-settings:display")
     );
     assert_eq!(n("exec cmd /c start ms-settings:"), None);
+    assert_eq!(
+        n("exec cmd /c start ms-settings:network-wifi2").as_deref(),
+        Some("exec cmd /c start ms-settings:network-wifi2")
+    );
+    assert_eq!(n("exec powershell /c start ms-settings:display"), None);
     assert_eq!(n("exec cmd /c start ms-settings:a&calc"), None);
     assert_eq!(n("exec cmd /c start ms-settings:Display"), None);
     assert_eq!(n("exec cmd /c start https://x"), None);
@@ -257,6 +262,10 @@ fn risk_patterns() {
     assert!(r("exec echo %1x%").is_empty());
     assert!(r("exec echo %%").is_empty());
     assert!(r("exec echo %A").is_empty());
+    assert!(
+        r("exec echo 100% sure %abc").is_empty(),
+        "the last part is not enclosed"
+    );
     assert_eq!(r("exec a\u{202E}b"), ["hidden-characters"]);
     for c in [
         '\u{200B}', '\u{200F}', '\u{202A}', '\u{2066}', '\u{2069}', '\u{FEFF}', '\u{061C}',
