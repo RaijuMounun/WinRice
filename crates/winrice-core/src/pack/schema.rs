@@ -524,7 +524,7 @@ pub fn short(path: &str) -> String {
 
 /// `path.key`, capped: a long key can't make every path below it long
 /// (PR 13 review finding 3).
-fn join(path: &str, key: &str) -> String {
+pub(super) fn join(path: &str, key: &str) -> String {
     if path.is_empty() {
         short(key)
     } else {

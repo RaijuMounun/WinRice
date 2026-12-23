@@ -1,6 +1,6 @@
 # Spec 004: Validator rules and fixtures (milestone M2)
 
-Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user.
+Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user. Amended 2026-12-23 (section 5.6, L4-010 and L4-012: verb list per type from source, fixed-code verbs allowed, argument shapes), decided by the user.
 Inputs: spec 001 (§3 layout, §4 manifest, §6 validator, §7 consent, §11 acceptance), spec 002 (F3, F4), spec 003 (§11 CLI conventions, §13), ADR 0005 §4, ADR 0006, ADR 0007 §2, ADR 0009 (levels 4 and 6), ADR 0010 §2–3, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N"), `docs/research/2026-12-04-m0-spikes.md` §5 (cited as "spike 5"), `docs/milestones.md` M2.
 
 Where this spec makes a choice the sources don't make, the user approved it on 2026-12-15; the bigger ones are listed in section 15.
@@ -188,12 +188,14 @@ Callbacks and keybindings (parsed with YASB's rule, research §4: if the string 
 
 | Id | Checks | Outcome | Fixture |
 | :- | :- | :- | :- |
-| L4-010 | Verb is on that widget type's allowlist (research §4 verbs, minus the excluded ones below) | ok | `accept-appearance-only` |
+| L4-010 | Verb is on that widget type's allowlist (the verbs YASB 2.0.9 registers for that type, `data/yasb-2.0.9/callback-verbs.json`, research note 2026-12-23, minus the ones L4-012 names), and it has no arguments, or arguments of an allowed shape: `switch_desktop <integer>` (`windows_desktops`), `update_label <name>` (`weather`, `open_meteo`; `<name>` matching `^[A-Za-z0-9_-]+$`) | ok | `accept-appearance-only` |
 | L4-011 | The whole string matches an entry of the named-action table (section 6.3) | info; written as the table's canonical string | `l4-011-taskmgr` |
-| L4-012 | Verb is `exec`, `exec_custom`, `open_media_source`, `open_cgm`, `empty_bin`, `close_app`, `delete_*`, `move_window_*`, an OBS control verb, or unknown | strip (callback → `do_nothing`) | `l4-012-exec-callback`, `l4-012-empty-bin`, `l4-012-unknown-verb` |
+| L4-012 | Verb is `exec`, `exec_custom`, `open_media_source`, `open_cgm`, `empty_bin`, `close_app`, `delete_*`, `move_window_*`, an OBS control verb, or unknown for that type; or an allowed verb with arguments of any other shape (for example `change_wallpaper <path>`, whose path YASB pastes into the `run_after` shell commands) | strip (callback → `do_nothing`, written explicitly: an omitted key would bring back YASB's default verb) | `l4-012-exec-callback`, `l4-012-empty-bin`, `l4-012-unknown-verb`, `l4-012-wallpaper-path` |
 | L4-013 | Same check for `keybindings[].action` | strip (binding removed) | `l4-013-exec-hotkey` |
 | L4-014 | `keybindings[].keys` includes `win`, or `ctrl+alt`, or `alt+shift` (case-insensitive, `+`-separated) | remove (the binding only, with a warning) | `l4-014-ctrl-only` |
 | L4-015 | `keybindings[].keys` is not on the reserved list (`ctrl+c`, `ctrl+v`, `ctrl+x`, `ctrl+z`, `ctrl+a`, `alt+tab`, `alt+f4`, `win+l`, `win+d`, `win+e`, `win+r`, `win+tab`, …; the list is data kept with the validator) | remove (the binding only, with a warning) | `l4-015-alt-tab`, `l4-015-ctrl-c` |
+
+**Verbs that run YASB's own fixed code (amended 2026-12-23, user):** `komorebi.active_layout`'s layout and `toggle_*` verbs (they call `komorebic`), `taskbar` `toggle_window`, `recycle_bin` `open_bin`, `cava` `reload_cava`, `refresh`, `notifications` `clear_notifications`, `traffic` `reset_data` and the like are allowed (L4-010): the pack can't change what they run, and most are YASB's defaults when the pack sets nothing, so stripping them would protect nothing. The research note labels them; the destructive and window verbs above stay stripped.
 
 Widgets and command-capable keys:
 

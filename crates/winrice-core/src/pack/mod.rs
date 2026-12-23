@@ -9,6 +9,7 @@ mod deprecation;
 mod files;
 mod json;
 mod manifest;
+mod policy;
 mod refs;
 mod report;
 mod schema;
@@ -17,7 +18,10 @@ mod yaml;
 
 pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
-pub use report::{ComponentReport, Finding, PackVerdict, Report, Severity, Verdict};
+pub use report::{
+    Command, ComponentReport, Effect, Finding, Kind, Losing, PackVerdict, Report, Risk, Severity,
+    Verdict,
+};
 pub use tree::{Entry, EntryKind, PackTree};
 
 /// What ships with WinRice and changes only with a WinRice release
@@ -60,8 +64,12 @@ pub const RULES: &[&str] = &[
     "MF-010", "MF-011", "MF-012", "L1-001", "L1-002", "L1-003", "L1-004", "L1-005", "L1-006",
     "L1-007", "L1-008", "L1-009", "L1-011", "L1-012", "L2-001", "L2-002", "L2-003", "L2-004",
     "L2-005", "L2-006", "L2-007", "L2-008", "L2-009", "L2-010", "L2-011", "L2-012", "L2-013",
-    "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-006", "L3-007",
+    "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-005", "L3-006",
+    "L3-007", "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015",
+    "L4-033",
 ];
+// L4-010 has no finding: an allowed verb is simply kept (fixture
+// `accept-appearance-only`).
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
 #[must_use]
@@ -71,17 +79,25 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     if let Some(m) = &manifest {
         files::check(tree, m, &mut out);
         let configs = yaml::check(tree, m, &mut out);
-        let _checked = schema_layer(configs, &mut out); // L4 reads these (M2 step 5)
+        let checked = schema_layer(configs, &mut out);
+        if let Ok(schema) = schema::pinned() {
+            for (id, root, clean) in checked {
+                if clean {
+                    policy_layer(schema, &id, root, &mut out);
+                }
+            }
+        }
     }
     out.finish(manifest.as_ref())
 }
 
 /// DP and L3 on each config that passed L2 (spec 004 §5.4, §5.5). Returns
-/// the rewritten trees.
+/// the rewritten trees, each with whether L3 found no error (L4 reads only
+/// those, §2.3).
 fn schema_layer(
     configs: Vec<(String, yaml::Node)>,
     out: &mut report::Builder,
-) -> Vec<(String, yaml::Node)> {
+) -> Vec<(String, yaml::Node, bool)> {
     let schema = match schema::pinned() {
         Ok(s) => s,
         Err(e) => {
@@ -101,22 +117,152 @@ fn schema_layer(
     for (id, mut root) in configs {
         let mut hits = schema.check(&mut root);
         hits.extend(refs::check(&root));
+        let clean = !hits.iter().any(|h| h.severity == Severity::Error);
         for h in hits {
-            let mut f = Finding::new(h.rule, h.severity)
-                .component(&id)
-                .file("config.yaml")
-                .at(h.line, h.column);
-            if !h.path.is_empty() {
-                f = f.path(&h.path);
-            }
-            for (k, v) in h.args {
-                f = f.arg(k, v);
-            }
-            out.push(f);
+            push_hit(out, &id, h);
         }
-        checked.push((id, root));
+        checked.push((id, root, clean));
     }
     checked
+}
+
+fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
+    let mut f = Finding::new(h.rule, h.severity)
+        .component(id)
+        .file("config.yaml")
+        .at(h.line, h.column);
+    if !h.path.is_empty() {
+        f = f.path(&h.path);
+    }
+    for (k, v) in h.args {
+        f = f.arg(k, v);
+    }
+    out.push(f);
+}
+
+/// L4, stripping and L3 again on both outputs (spec 004 §5.6, §6, L3-005).
+fn policy_layer(
+    schema: &schema::Schema,
+    id: &str,
+    mut with: yaml::Node,
+    out: &mut report::Builder,
+) {
+    let found = policy::check(&mut with);
+    let mut without = with.clone();
+    policy::strip(&mut without);
+    for h in found.hits {
+        push_hit(out, id, h);
+    }
+    // The first L3 error of an output, if any.
+    let fails = |tree: &yaml::Node| {
+        let mut t = tree.clone();
+        let mut hits = schema.check(&mut t);
+        hits.extend(refs::check(&t));
+        hits.into_iter().find(|h| h.severity == Severity::Error)
+    };
+    let l3_005 = |output: &str, severity: Severity, h: schema::Hit| {
+        Finding::new("L3-005", severity)
+            .component(id)
+            .file("config.yaml")
+            .at(h.line, h.column)
+            .arg("output", output)
+            .arg("rule", h.rule)
+            .arg("path", h.path)
+    };
+    if let Some(h) = fails(&with) {
+        out.push(l3_005("with", Severity::Error, h));
+    }
+    let mut consent_only = false;
+    if !found.commands.is_empty()
+        && let Some(h) = fails(&without)
+    {
+        out.push(l3_005("without", Severity::Info, h));
+        consent_only = true;
+    }
+    let mut drafts = found.commands;
+    drafts.sort_by(|a, b| (&a.path, &a.trigger).cmp(&(&b.path, &b.trigger)));
+    let mut list = Vec::with_capacity(drafts.len());
+    for (n, d) in drafts.into_iter().enumerate() {
+        let (risk, patterns) = policy::risk(&d.raw);
+        let cmd_id = format!("cmd-{}", n + 1);
+        if risk == Risk::High {
+            out.push(
+                Finding::new("L4-033", Severity::Info)
+                    .component(id)
+                    .file("config.yaml")
+                    .at(d.line, d.column)
+                    .path(&d.path)
+                    .arg("id", &cmd_id)
+                    .arg("patterns", patterns.join(",")),
+            );
+        }
+        let (widget, widget_type) = d.widget.map_or((None, None), |(w, t)| (Some(w), Some(t)));
+        list.push(Command {
+            id: cmd_id,
+            kind: d.kind,
+            trigger: d.trigger,
+            widget,
+            widget_type,
+            path: d.path,
+            line: d.line,
+            column: d.column,
+            raw: policy::display(&d.raw),
+            risk,
+            patterns,
+            effect: d.effect,
+        });
+    }
+    let digest = digest(id, &list);
+    let losing = losing(&list);
+    out.commands.insert(
+        id.to_owned(),
+        report::Commands {
+            list,
+            digest,
+            losing,
+            consent_only,
+        },
+    );
+}
+
+/// SHA-256 over `(component, path, kind, trigger, raw)` of each entry, in
+/// list order and without line numbers (spec 004 §6.1).
+fn digest(id: &str, list: &[Command]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if list.is_empty() {
+        return None;
+    }
+    let rows: Vec<(&str, &str, Kind, &str, &str)> = list
+        .iter()
+        .map(|c| (id, c.path.as_str(), c.kind, c.trigger.as_str(), c.raw.as_str()))
+        .collect();
+    let canonical = serde_json::to_string(&rows).unwrap_or_default();
+    let hash = Sha256::digest(canonical.as_bytes());
+    Some(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Widget instances that lose something, by name (spec 004 §6.2).
+fn losing(list: &[Command]) -> Vec<Losing> {
+    let mut by: std::collections::BTreeMap<&str, Losing> = std::collections::BTreeMap::new();
+    for c in list {
+        let (Some(w), Some(t)) = (&c.widget, &c.widget_type) else {
+            continue;
+        };
+        let entry = by.entry(w).or_insert_with(|| Losing {
+            widget: w.clone(),
+            widget_type: t.clone(),
+            effects: Vec::new(),
+        });
+        if !entry.effects.contains(&c.effect) {
+            entry.effects.push(c.effect);
+        }
+    }
+    by.into_values()
+        .map(|mut l| {
+            l.effects.sort();
+            l
+        })
+        .collect()
 }
 
 #[cfg(test)]
