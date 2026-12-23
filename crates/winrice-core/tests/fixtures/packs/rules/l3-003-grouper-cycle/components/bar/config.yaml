@@ -1,0 +1,13 @@
+bars:
+  main:
+    widgets:
+      left: ["a"]
+widgets:
+  a:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["b"]
+  b:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["a"]

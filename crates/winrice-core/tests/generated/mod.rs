@@ -13,7 +13,7 @@ pub struct Generated {
 
 const MANIFEST: &str = r#"{ "schema_version": 1, "version": "1.0.0", "name": { "en": "Fixture" }, "license": "MIT",
   "components": [ { "id": "bar", "slot": "yasb", "name": { "en": "Bar" }, "tool": { "name": "yasb", "version": ">=2.0.0, <3.0.0" }, "path": "components/bar" } ] }"#;
-const CONFIG: &str = "bars:\n  main:\n    widgets:\n      left: [\"clock\"]\nwidgets:\n  clock:\n    type: \"yasb.clock.ClockWidget\"\n";
+const CONFIG: &str = "bars:\n  main:\n    widgets:\n      left: [\"clock\"]\nwidgets:\n  clock:\n    type: \"yasb.clock.ClockWidget\"\n    options:\n      label: \"{%H:%M}\"\n";
 const STYLES: &str = ".yasb-bar { background: #1e1e2e; }\n";
 
 fn file(path: &str, bytes: impl Into<Vec<u8>>) -> Entry {

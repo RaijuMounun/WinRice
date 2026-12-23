@@ -1,0 +1,9 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.volume.VolumeWidget"
+    options:
+      volume_icons: ["a", "b", "c", "d", "e"]

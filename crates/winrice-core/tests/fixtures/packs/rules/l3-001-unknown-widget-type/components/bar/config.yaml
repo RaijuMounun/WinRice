@@ -1,0 +1,8 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.madeup.MadeUpWidget"
+    options: {}

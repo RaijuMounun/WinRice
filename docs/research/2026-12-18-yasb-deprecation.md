@@ -64,3 +64,19 @@ Scoped renames (`SCOPED_RENAMED_FIELDS`): `ActiveLayoutIconsConfig.maximised` ->
 
 - `$defs.VolumeConfig` was seen only through a summary; confirm it (and `ActiveLayoutIconsConfig`'s `maximized`) verbatim in `schema.json` when it is vendored, since DP-002 depends on them.
 - `bar.py` and the widget model modules were not read; the step 4 walk is checked against the vendored `schema.json` itself.
+
+## Checked on the vendored file (2026-12-18, step 4)
+
+Vendored as `crates/winrice-core/data/yasb-2.0.9/schema.json`, 412,208 bytes,
+SHA-256 `d090e344c67ba3253d418cbdf09a7d12377b3564f9c81f516db5a83cb83357e4`.
+- 346 `$defs`; all 19 classes the registry names exist. `VolumeConfig` has `icons` (array of strings or
+  string map) and no `volume_icons`; `ActiveLayoutIconsConfig` has `maximized` and no `maximised`.
+- `AnimationConfig` has only `enabled` and `duration`, so its scoped `type` entry applies.
+- The global `animation` is a real field of 13 models (`BarConfig` and the progress-bar configs), kept there.
+- The only `anyOf` with more than one `$ref` is the root `widgets` map (59 `*Entry` branches, told apart by the
+  `type` const), so the spec's "more than one `$def` branch fits" case doesn't occur in 2.0.9.
+- The 59 `*Entry` objects don't set `additionalProperties: false`; every other object does.
+- Keywords used (schema positions only): `$defs`, `$ref`, `additionalProperties`, `anyOf`, `const`, `enum`,
+  `exclusiveMinimum`, `items`, `maxItems`, `minItems`, `maximum`, `minimum`, `properties`, `required`, `type`,
+  plus the annotations `default`, `title`, `description`. No `pattern`, `format`, `oneOf`, `allOf` or `$schema`.
+  Types: string, object, boolean, array, integer, null, number.

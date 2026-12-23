@@ -447,7 +447,7 @@ mod tests {
             f("preview/desktop.png", PNG),
             d("components"),
             d("components/bar"),
-            f("components/bar/config.yaml", b"a: 1\n"),
+            f("components/bar/config.yaml", b"widgets: {}\n"),
             f("components/bar/styles.css", b".a { }\n"),
             d("components/walls"),
             f("components/walls/one.png", PNG),
@@ -564,7 +564,8 @@ mod tests {
             assert!(run(v).iter().any(|x| x.starts_with("L1-008")), "{name}");
         }
         // Bytes: the base pack plus a README that reaches the limit exactly.
-        let base: usize = MANIFEST.len() + PNG.len() * 2 + b"a: 1\n".len() + b".a { }\n".len();
+        let base: usize =
+            MANIFEST.len() + PNG.len() * 2 + b"widgets: {}\n".len() + b".a { }\n".len();
         let readme = |n: usize| f("README.md", &vec![b'x'; n]);
         let ok = run(vec![readme(MAX_PACK_BYTES - base)]);
         assert!(ok.iter().all(|x| !x.starts_with("L1-008")), "{ok:?}");
