@@ -78,7 +78,7 @@ fn print_text(dir: &Path, r: &Report) {
                 c.commands.len()
             );
         }
-        for l in losing_line(c) {
+        if let Some(l) = losing_line(c) {
             println!("    {l}");
         }
         for cmd in &c.commands {
