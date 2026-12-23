@@ -349,7 +349,9 @@ fn binding(
         ));
         return true;
     }
-    if !strong(&set) {
+    // A non-ASCII name could turn into another key when YASB upper-cases it
+    // (`ſ` → `S`), so it counts as weak.
+    if !keys.is_ascii() || !strong(&set) {
         found.hits.push(hit(
             "L4-014",
             Severity::Remove,
@@ -391,7 +393,7 @@ fn binding(
             ));
             found.commands.push(Draft {
                 kind,
-                trigger: format!("hotkey {keys}"),
+                trigger: format!("hotkey {}", display(&keys)),
                 widget: owner.cloned(),
                 path: at,
                 line: a.line,
@@ -404,10 +406,18 @@ fn binding(
     false
 }
 
-/// The names of a `keys` string, lower-cased (`Ctrl+Alt+K` → ctrl, alt, k).
+/// The names of a `keys` string as YASB's `parse_hotkey` reads them:
+/// lower-cased and trimmed, empty parts dropped, `windows`/`super`/`meta`
+/// as `win` and `control` as `ctrl` (PR 14 review).
 fn key_set(keys: &str) -> std::collections::BTreeSet<String> {
     keys.split('+')
         .map(|k| k.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .map(|k| match k.as_str() {
+            "windows" | "super" | "meta" => "win".to_owned(),
+            "control" => "ctrl".to_owned(),
+            _ => k,
+        })
         .collect()
 }
 
@@ -549,7 +559,11 @@ fn has_verb(ty: &str, verb: &str) -> bool {
 #[must_use]
 pub fn risk(raw: &str) -> (Risk, Vec<&'static str>) {
     let low = raw.to_lowercase();
-    let toks: Vec<&str> = low.split_whitespace().collect();
+    // Shell separators split words too: `echo&curl` runs `curl`.
+    let toks: Vec<&str> = low
+        .split(|c: char| c.is_whitespace() || "&|();^<>".contains(c))
+        .filter(|t| !t.is_empty())
+        .collect();
     let base = |t: &str| {
         let t = t.trim_matches(['"', '\'']);
         let t = t.rsplit(['\\', '/']).next().unwrap_or(t);
@@ -583,7 +597,7 @@ pub fn risk(raw: &str) -> (Risk, Vec<&'static str>) {
     }
     let bypass = toks.windows(2).any(|w| {
         param(w[0]).is_some_and(|p| p == "ep" || prefix_of(&p, "executionpolicy", 2))
-            && matches!(w[1], "bypass" | "unrestricted")
+            && matches!(w[1].trim_matches(['"', '\'']), "bypass" | "unrestricted")
     });
     if bypass {
         found.push("execution-policy-bypass");
@@ -618,19 +632,32 @@ fn env_var(s: &str) -> bool {
         })
 }
 
-/// Bidirectional and zero-width characters.
+/// Bidirectional, zero-width and other invisible characters.
 fn hidden(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{061C}')
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// The raw command for display: non-printing and hidden characters as
-/// `\u{…}` (§6.1).
+/// `\u{…}` (§6.1), and a literal `\u{` with its backslash doubled so it
+/// can't pass for one. For people only: the digest uses the raw string.
 #[must_use]
 pub fn display(raw: &str) -> String {
-    raw.chars()
-        .map(|c| {
+    raw.char_indices()
+        .map(|(i, c)| {
             if c.is_control() || hidden(c) {
                 format!("\\u{{{:X}}}", u32::from(c))
+            } else if raw[i..].starts_with("\\u{") {
+                "\\\\".to_owned()
             } else {
                 c.to_string()
             }

@@ -182,6 +182,7 @@ fn policy_layer(
     let mut drafts = found.commands;
     drafts.sort_by(|a, b| (&a.path, &a.trigger).cmp(&(&b.path, &b.trigger)));
     let mut list = Vec::with_capacity(drafts.len());
+    let raws: Vec<String> = drafts.iter().map(|d| d.raw.clone()).collect();
     for (n, d) in drafts.into_iter().enumerate() {
         let (risk, patterns) = policy::risk(&d.raw);
         let cmd_id = format!("cmd-{}", n + 1);
@@ -212,7 +213,7 @@ fn policy_layer(
             effect: d.effect,
         });
     }
-    let digest = digest(id, &list);
+    let digest = digest(id, &list, &raws);
     let losing = losing(&list);
     out.commands.insert(
         id.to_owned(),
@@ -226,21 +227,24 @@ fn policy_layer(
 }
 
 /// SHA-256 over `(component, path, kind, trigger, raw)` of each entry, in
-/// list order and without line numbers (spec 004 §6.1).
-fn digest(id: &str, list: &[Command]) -> Option<String> {
+/// list order and without line numbers (spec 004 §6.1). `raws` are the
+/// commands as YASB sees them, not their display form, which two different
+/// commands can share (PR 14 review).
+fn digest(id: &str, list: &[Command], raws: &[String]) -> Option<String> {
     use sha2::{Digest, Sha256};
     if list.is_empty() {
         return None;
     }
     let rows: Vec<(&str, &str, Kind, &str, &str)> = list
         .iter()
-        .map(|c| {
+        .zip(raws)
+        .map(|(c, raw)| {
             (
                 id,
                 c.path.as_str(),
                 c.kind,
                 c.trigger.as_str(),
-                c.raw.as_str(),
+                raw.as_str(),
             )
         })
         .collect();
@@ -382,5 +386,17 @@ mod tests {
         assert_eq!(a.list[0].id, "cmd-1");
         assert_eq!(a.losing.len(), 1);
         assert_eq!(a.losing[0].effects, [Effect::CallbackNeutralized]);
+    }
+
+    /// PR 14 review finding 2: the digest is over the raw command, so two
+    /// commands that display alike still differ.
+    #[test]
+    fn the_digest_is_over_the_raw_command() {
+        let schema = schema::pinned().expect("pinned");
+        let run = |src: &str| layer(schema, src).commands["bar"].clone();
+        let literal = run(&format!("{CLOCK}'exec cmd /c echo hi\\u{{A}}x'\n"));
+        let newline = run(&format!("{CLOCK}\"exec cmd /c echo hi\\nx\"\n"));
+        assert_eq!(newline.list[0].raw, "exec cmd /c echo hi\\u{A}x");
+        assert_ne!(literal.digest, newline.digest);
     }
 }

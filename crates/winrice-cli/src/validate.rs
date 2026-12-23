@@ -68,12 +68,64 @@ fn print_text(dir: &Path, r: &Report) {
             Verdict::ConsentOnly => "installs only with its commands",
             Verdict::Rejected => "rejected",
         };
-        println!("  {} ({}) {verdict}", c.id, c.slot);
+        if c.commands.is_empty() {
+            println!("  {} ({}) {verdict}", c.id, c.slot);
+        } else {
+            println!(
+                "  {} ({}) {verdict}: {} commands",
+                c.id,
+                c.slot,
+                c.commands.len()
+            );
+        }
+        for l in losing_line(c) {
+            println!("    {l}");
+        }
+        for cmd in &c.commands {
+            println!("    {}", command_line(cmd));
+        }
         for f in r.findings_of(Some(&c.id)) {
             println!("    {}", line(f));
         }
     }
     println!("Result: {}", if valid(r) { "valid" } else { "rejected" });
+}
+
+/// `Without commands these lose something: …` (spec 004 §11).
+fn losing_line(c: &pack::ComponentReport) -> Option<String> {
+    if c.widgets_losing.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = c
+        .widgets_losing
+        .iter()
+        .map(|l| {
+            let effects: Vec<String> = l
+                .effects
+                .iter()
+                .filter_map(|e| serde_json::to_value(e).ok())
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            format!("{} ({})", l.widget, effects.join(", "))
+        })
+        .collect();
+    Some(format!(
+        "Without commands these lose something: {}",
+        names.join(", ")
+    ))
+}
+
+/// One command-list row: id, risk, trigger, widget, raw command.
+fn command_line(c: &pack::Command) -> String {
+    let risk = match c.risk {
+        pack::Risk::High => "high",
+        pack::Risk::Normal => "normal",
+    };
+    let widget = c.widget.as_deref().unwrap_or("-");
+    format!(
+        "{:<6} {risk:<6} {:<12} {widget:<9} {}",
+        c.id, c.trigger, c.raw
+    )
 }
 
 fn line(f: &pack::Finding) -> String {
