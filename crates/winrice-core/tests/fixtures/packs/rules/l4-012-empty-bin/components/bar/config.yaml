@@ -1,0 +1,10 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.recycle_bin.RecycleBinWidget"
+    options:
+      callbacks:
+        on_left: "empty_bin"

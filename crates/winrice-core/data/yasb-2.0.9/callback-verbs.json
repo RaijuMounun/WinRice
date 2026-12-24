@@ -1,0 +1,448 @@
+{
+  "glazewm.binding_mode.GlazewmBindingModeWidget": [
+    "default",
+    "disable_binding_mode",
+    "do_nothing",
+    "exec",
+    "next_binding_mode",
+    "prev_binding_mode",
+    "toggle_label"
+  ],
+  "glazewm.tiling_direction.GlazewmTilingDirectionWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "glazewm.workspaces.GlazewmWorkspacesWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "komorebi.active_layout.ActiveLayoutWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "first_layout",
+    "flip_layout",
+    "flip_layout_horizontal",
+    "flip_layout_horizontal_and_vertical",
+    "flip_layout_vertical",
+    "next_layout",
+    "prev_layout",
+    "toggle_float",
+    "toggle_layout_menu",
+    "toggle_maximize",
+    "toggle_monocle",
+    "toggle_pause",
+    "toggle_tiling"
+  ],
+  "komorebi.control.KomorebiControlWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_menu"
+  ],
+  "komorebi.stack.StackWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "komorebi.workspaces.WorkspaceWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.active_window.ActiveWindowWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label"
+  ],
+  "yasb.applications.ApplicationsWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.audio_visualizer.AudioVisualizerWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.battery.BatteryWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "update_label"
+  ],
+  "yasb.bluetooth.BluetoothWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.brightness.BrightnessWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_brightness_menu",
+    "toggle_label",
+    "toggle_level_next",
+    "toggle_level_prev"
+  ],
+  "yasb.cava.CavaWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "reload_cava"
+  ],
+  "yasb.claude_usage.ClaudeUsageWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "refresh",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.clock.ClockWidget": [
+    "context_menu",
+    "default",
+    "do_nothing",
+    "exec",
+    "next_timezone",
+    "timer_tick",
+    "toggle_alarm",
+    "toggle_calendar",
+    "toggle_label",
+    "toggle_timer",
+    "update_label"
+  ],
+  "yasb.codex_usage.CodexUsageWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "refresh",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.control_center.ControlCenterWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_menu"
+  ],
+  "yasb.copilot.CopilotWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "refresh",
+    "toggle_label",
+    "toggle_popup"
+  ],
+  "yasb.cpu.CpuWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.custom.CustomWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "exec_custom",
+    "toggle_label"
+  ],
+  "yasb.disk.DiskWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_group",
+    "toggle_label",
+    "update_label"
+  ],
+  "yasb.dnd.DndWidget": [
+    "cycle_status",
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_status"
+  ],
+  "yasb.github.GithubWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.glucose_monitor.GlucoseMonitor": [
+    "default",
+    "do_nothing",
+    "exec",
+    "open_cgm"
+  ],
+  "yasb.gpu.GpuWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.grouper.GrouperWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_collapse"
+  ],
+  "yasb.home.HomeWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_menu"
+  ],
+  "yasb.language.LanguageWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu",
+    "update_label"
+  ],
+  "yasb.launchpad.LaunchpadWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_launchpad"
+  ],
+  "yasb.libre_monitor.LibreHardwareMonitorWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu",
+    "update_label"
+  ],
+  "yasb.media.MediaWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "open_media_source",
+    "toggle_label",
+    "toggle_media_menu",
+    "toggle_play_pause"
+  ],
+  "yasb.media_lite.MediaWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "open_media_source",
+    "toggle_media_menu",
+    "toggle_play_pause"
+  ],
+  "yasb.memory.MemoryWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.microphone.MicrophoneWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_mic_menu",
+    "toggle_mute"
+  ],
+  "yasb.notes.NotesWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu",
+    "update_label"
+  ],
+  "yasb.notifications.NotificationsWidget": [
+    "clear_notifications",
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu",
+    "toggle_notification"
+  ],
+  "yasb.obs.ObsWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "pause_record",
+    "resume_record",
+    "start_record",
+    "start_stream",
+    "stop_record",
+    "stop_stream",
+    "toggle_record",
+    "toggle_record_pause",
+    "toggle_stream",
+    "toggle_studio_mode",
+    "toggle_virtual_cam"
+  ],
+  "yasb.open_meteo.OpenMeteoWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_card",
+    "toggle_label",
+    "update_label"
+  ],
+  "yasb.pomodoro.PomodoroWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "reset_timer",
+    "toggle_label",
+    "toggle_menu",
+    "toggle_timer"
+  ],
+  "yasb.power_menu.PowerMenuWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_power_menu"
+  ],
+  "yasb.power_plan.PowerPlanWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.quick_launch.QuickLaunchWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_quick_launch"
+  ],
+  "yasb.recycle_bin.RecycleBinWidget": [
+    "default",
+    "do_nothing",
+    "empty_bin",
+    "exec",
+    "open_bin",
+    "toggle_label"
+  ],
+  "yasb.server_monitor.ServerMonitor": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.systray.SystrayWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.taskbar.TaskbarWidget": [
+    "close_app",
+    "context_menu",
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_window"
+  ],
+  "yasb.todo.TodoWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.traffic.TrafficWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "reset_data",
+    "toggle_label",
+    "toggle_menu",
+    "update_label"
+  ],
+  "yasb.update_check.UpdateCheckWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.volume.VolumeWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_mute",
+    "toggle_volume_menu",
+    "update_label"
+  ],
+  "yasb.vscode.VSCodeWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.wallpapers.WallpapersWidget": [
+    "change_wallpaper",
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_gallery"
+  ],
+  "yasb.weather.WeatherWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_card",
+    "toggle_label",
+    "update_label"
+  ],
+  "yasb.whkd.WhkdWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "open_popup"
+  ],
+  "yasb.wifi.WifiWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_label",
+    "toggle_menu"
+  ],
+  "yasb.window_controls.WindowControlsWidget": [
+    "default",
+    "do_nothing",
+    "exec"
+  ],
+  "yasb.window_switcher.WindowSwitcherWidget": [
+    "default",
+    "do_nothing",
+    "exec",
+    "toggle_window_switcher"
+  ],
+  "yasb.windows_desktops.WorkspaceWidget": [
+    "activate_workspace",
+    "create_desktop",
+    "default",
+    "delete_desktop",
+    "delete_workspace",
+    "do_nothing",
+    "exec",
+    "move_window_here",
+    "move_window_to",
+    "next_desktop",
+    "prev_desktop",
+    "rename_desktop",
+    "switch_desktop",
+    "toggle_context_menu"
+  ]
+}

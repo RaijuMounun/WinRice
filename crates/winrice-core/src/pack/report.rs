@@ -105,6 +105,87 @@ pub struct ComponentReport {
     pub id: String,
     pub slot: String,
     pub verdict: Verdict,
+    /// What needs consent (spec 004 §6.1), ids `cmd-<n>` in key-path order.
+    pub commands: Vec<Command>,
+    /// SHA-256 over the commands without line numbers (spec 004 §6.1);
+    /// `None` when there are none.
+    pub commands_digest: Option<String>,
+    /// Widget instances that lose something without commands (spec 004 §6.2).
+    pub widgets_losing: Vec<Losing>,
+}
+
+/// What a command-list entry does (spec 004 §6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Starts a process or shell.
+    Command,
+    /// Opens a URL, file or protocol.
+    Open,
+    /// A destructive or window verb, or one the widget doesn't have.
+    Action,
+    /// A default-deny widget (network, credentials, privacy).
+    Widget,
+    /// A file the widget reads and writes.
+    File,
+}
+
+/// What the without-commands output does with an entry (spec 004 §6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Effect {
+    CallbackNeutralized,
+    BindingRemoved,
+    ItemRemoved,
+    KeyRemoved,
+    WidgetRemoved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    Normal,
+    High,
+}
+
+/// One command-list entry (spec 004 §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Command {
+    pub id: String,
+    pub kind: Kind,
+    /// `click-left`, `hotkey <keys>`, `tray-menu`, …
+    pub trigger: String,
+    /// Widget instance name and type; `None` for root keys.
+    pub widget: Option<String>,
+    pub widget_type: Option<String>,
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    /// As YASB would see it, with non-printing and bidirectional
+    /// characters shown as `\u{…}`.
+    pub raw: String,
+    pub risk: Risk,
+    /// The high-risk patterns matched; empty for `normal`.
+    pub patterns: Vec<&'static str>,
+    pub effect: Effect,
+}
+
+/// A widget instance that loses something without commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Losing {
+    pub widget: String,
+    pub widget_type: String,
+    pub effects: Vec<Effect>,
+}
+
+/// What L4 and stripping found for one component.
+#[derive(Debug, Clone, Default)]
+pub struct Commands {
+    pub list: Vec<Command>,
+    pub digest: Option<String>,
+    pub losing: Vec<Losing>,
+    /// The without-commands output fails L3 (L3-005).
+    pub consent_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,6 +224,8 @@ impl Report {
 pub struct Builder {
     pub findings: Vec<Finding>,
     pub collection: Vec<String>,
+    /// Per component id.
+    pub commands: BTreeMap<String, Commands>,
 }
 
 impl Builder {
@@ -166,14 +249,25 @@ impl Builder {
             (PackVerdict::Ok, Some(m)) => m
                 .components
                 .iter()
-                .map(|c| ComponentReport {
-                    id: c.id.clone(),
-                    slot: c.slot.clone(),
-                    verdict: if self.has_error(Some(&c.id)) {
+                .map(|c| {
+                    let cmds = self.commands.remove(&c.id).unwrap_or_default();
+                    let verdict = if self.has_error(Some(&c.id)) {
                         Verdict::Rejected
-                    } else {
+                    } else if cmds.list.is_empty() {
                         Verdict::Ok
-                    },
+                    } else if cmds.consent_only {
+                        Verdict::ConsentOnly
+                    } else {
+                        Verdict::Consent
+                    };
+                    ComponentReport {
+                        id: c.id.clone(),
+                        slot: c.slot.clone(),
+                        verdict,
+                        commands: cmds.list,
+                        commands_digest: cmds.digest,
+                        widgets_losing: cmds.losing,
+                    }
                 })
                 .collect(),
             _ => Vec::new(),

@@ -9,6 +9,7 @@ mod deprecation;
 mod files;
 mod json;
 mod manifest;
+mod policy;
 mod refs;
 mod report;
 mod schema;
@@ -17,7 +18,10 @@ mod yaml;
 
 pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
-pub use report::{ComponentReport, Finding, PackVerdict, Report, Severity, Verdict};
+pub use report::{
+    Command, ComponentReport, Effect, Finding, Kind, Losing, PackVerdict, Report, Risk, Severity,
+    Verdict,
+};
 pub use tree::{Entry, EntryKind, PackTree};
 
 /// What ships with WinRice and changes only with a WinRice release
@@ -61,7 +65,11 @@ pub const RULES: &[&str] = &[
     "L1-007", "L1-008", "L1-009", "L1-011", "L1-012", "L2-001", "L2-002", "L2-003", "L2-004",
     "L2-005", "L2-006", "L2-007", "L2-008", "L2-009", "L2-010", "L2-011", "L2-012", "L2-013",
     "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-006", "L3-007",
+    "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-033",
 ];
+// L3-005 is implemented; its fixture, a widget whose removal breaks the
+// config, comes with L4-020 (step 5b). L4-010 has no finding: an allowed verb is simply kept (fixture
+// `accept-appearance-only`).
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
 #[must_use]
@@ -71,17 +79,25 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     if let Some(m) = &manifest {
         files::check(tree, m, &mut out);
         let configs = yaml::check(tree, m, &mut out);
-        let _checked = schema_layer(configs, &mut out); // L4 reads these (M2 step 5)
+        let checked = schema_layer(configs, &mut out);
+        if let Ok(schema) = schema::pinned() {
+            for (id, root, clean) in checked {
+                if clean {
+                    policy_layer(schema, &id, root, &mut out);
+                }
+            }
+        }
     }
     out.finish(manifest.as_ref())
 }
 
 /// DP and L3 on each config that passed L2 (spec 004 §5.4, §5.5). Returns
-/// the rewritten trees.
+/// the rewritten trees, each with whether L3 found no error (L4 reads only
+/// those, §2.3).
 fn schema_layer(
     configs: Vec<(String, yaml::Node)>,
     out: &mut report::Builder,
-) -> Vec<(String, yaml::Node)> {
+) -> Vec<(String, yaml::Node, bool)> {
     let schema = match schema::pinned() {
         Ok(s) => s,
         Err(e) => {
@@ -101,22 +117,164 @@ fn schema_layer(
     for (id, mut root) in configs {
         let mut hits = schema.check(&mut root);
         hits.extend(refs::check(&root));
+        let clean = !hits.iter().any(|h| h.severity == Severity::Error);
         for h in hits {
-            let mut f = Finding::new(h.rule, h.severity)
-                .component(&id)
-                .file("config.yaml")
-                .at(h.line, h.column);
-            if !h.path.is_empty() {
-                f = f.path(&h.path);
-            }
-            for (k, v) in h.args {
-                f = f.arg(k, v);
-            }
-            out.push(f);
+            push_hit(out, &id, h);
         }
-        checked.push((id, root));
+        checked.push((id, root, clean));
     }
     checked
+}
+
+fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
+    let mut f = Finding::new(h.rule, h.severity)
+        .component(id)
+        .file("config.yaml")
+        .at(h.line, h.column);
+    if !h.path.is_empty() {
+        f = f.path(&h.path);
+    }
+    for (k, v) in h.args {
+        f = f.arg(k, v);
+    }
+    out.push(f);
+}
+
+/// L4, stripping and L3 again on both outputs (spec 004 §5.6, §6, L3-005).
+fn policy_layer(
+    schema: &schema::Schema,
+    id: &str,
+    mut with: yaml::Node,
+    out: &mut report::Builder,
+) {
+    let found = policy::check(&mut with);
+    let mut without = with.clone();
+    policy::strip(&mut without);
+    for h in found.hits {
+        push_hit(out, id, h);
+    }
+    // The first L3 error of an output, if any.
+    let fails = |tree: &yaml::Node| {
+        let mut t = tree.clone();
+        let mut hits = schema.check(&mut t);
+        hits.extend(refs::check(&t));
+        hits.into_iter().find(|h| h.severity == Severity::Error)
+    };
+    let l3_005 = |output: &str, severity: Severity, h: schema::Hit| {
+        Finding::new("L3-005", severity)
+            .component(id)
+            .file("config.yaml")
+            .at(h.line, h.column)
+            .arg("output", output)
+            .arg("rule", h.rule)
+            .arg("path", h.path)
+    };
+    if let Some(h) = fails(&with) {
+        out.push(l3_005("with", Severity::Error, h));
+    }
+    let mut consent_only = false;
+    if !found.commands.is_empty()
+        && let Some(h) = fails(&without)
+    {
+        out.push(l3_005("without", Severity::Info, h));
+        consent_only = true;
+    }
+    let mut drafts = found.commands;
+    drafts.sort_by(|a, b| (&a.path, &a.trigger).cmp(&(&b.path, &b.trigger)));
+    let mut list = Vec::with_capacity(drafts.len());
+    let raws: Vec<String> = drafts.iter().map(|d| d.raw.clone()).collect();
+    for (n, d) in drafts.into_iter().enumerate() {
+        let (risk, patterns) = policy::risk(&d.raw);
+        let cmd_id = format!("cmd-{}", n + 1);
+        if risk == Risk::High {
+            out.push(
+                Finding::new("L4-033", Severity::Info)
+                    .component(id)
+                    .file("config.yaml")
+                    .at(d.line, d.column)
+                    .path(&d.path)
+                    .arg("id", &cmd_id)
+                    .arg("patterns", patterns.join(",")),
+            );
+        }
+        let (widget, widget_type) = d.widget.map_or((None, None), |(w, t)| (Some(w), Some(t)));
+        list.push(Command {
+            id: cmd_id,
+            kind: d.kind,
+            trigger: d.trigger,
+            widget,
+            widget_type,
+            path: d.path,
+            line: d.line,
+            column: d.column,
+            raw: policy::display(&d.raw),
+            risk,
+            patterns,
+            effect: d.effect,
+        });
+    }
+    let digest = digest(id, &list, &raws);
+    let losing = losing(&list);
+    out.commands.insert(
+        id.to_owned(),
+        report::Commands {
+            list,
+            digest,
+            losing,
+            consent_only,
+        },
+    );
+}
+
+/// SHA-256 over `(component, path, kind, trigger, raw)` of each entry, in
+/// list order and without line numbers (spec 004 §6.1). `raws` are the
+/// commands as YASB sees them, not their display form, which two different
+/// commands can share (PR 14 review).
+fn digest(id: &str, list: &[Command], raws: &[String]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if list.is_empty() {
+        return None;
+    }
+    let rows: Vec<(&str, &str, Kind, &str, &str)> = list
+        .iter()
+        .zip(raws)
+        .map(|(c, raw)| {
+            (
+                id,
+                c.path.as_str(),
+                c.kind,
+                c.trigger.as_str(),
+                raw.as_str(),
+            )
+        })
+        .collect();
+    let canonical = serde_json::to_string(&rows).unwrap_or_default();
+    let hash = Sha256::digest(canonical.as_bytes());
+    Some(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Widget instances that lose something, by name (spec 004 §6.2).
+fn losing(list: &[Command]) -> Vec<Losing> {
+    let mut by: std::collections::BTreeMap<&str, Losing> = std::collections::BTreeMap::new();
+    for c in list {
+        let (Some(w), Some(t)) = (&c.widget, &c.widget_type) else {
+            continue;
+        };
+        let entry = by.entry(w).or_insert_with(|| Losing {
+            widget: w.clone(),
+            widget_type: t.clone(),
+            effects: Vec::new(),
+        });
+        if !entry.effects.contains(&c.effect) {
+            entry.effects.push(c.effect);
+        }
+    }
+    by.into_values()
+        .map(|mut l| {
+            l.effects.sort();
+            l
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -152,5 +310,93 @@ mod tests {
                 .all(|f| f.component.as_deref() == Some("bar")
                     && f.file.as_deref() == Some("config.yaml"))
         );
+    }
+
+    /// A small schema in place of YASB's, to reach L3-005 (spec 004 §5.5).
+    fn small(update_check: &str) -> schema::Schema {
+        let src = r#"{"type": "object", "properties": {
+            "update_check": {"type": "UC"},
+            "widgets": {"type": "object", "additionalProperties": {"type": "object",
+                "properties": {"type": {"type": "string"}, "options": {"type": "object",
+                    "properties": {"callbacks": {"type": "object",
+                        "properties": {"on_left": {"type": "string", "enum": ["exec notepad", "toggle_label"]}}}}}}}}}}"#;
+        schema::Schema::load(&src.replace("UC", update_check)).expect("loads")
+    }
+
+    fn layer(schema: &schema::Schema, src: &str) -> report::Builder {
+        let root = yaml::read(src.as_bytes()).expect("yaml");
+        let mut out = report::Builder::default();
+        policy_layer(schema, "bar", root, &mut out);
+        out
+    }
+
+    const CLOCK: &str = "widgets:\n  w:\n    type: yasb.clock.ClockWidget\n    options:\n      callbacks:\n        on_left: ";
+
+    #[test]
+    fn a_without_commands_output_that_fails_l3_installs_only_with_commands() {
+        let out = layer(&small("boolean"), &format!("{CLOCK}exec notepad\n"));
+        let l3: Vec<_> = out.findings.iter().filter(|f| f.rule == "L3-005").collect();
+        assert_eq!(l3.len(), 1);
+        assert_eq!(l3[0].severity, Severity::Info);
+        assert_eq!(
+            l3[0].args.get("output").map(String::as_str),
+            Some("without")
+        );
+        assert_eq!(l3[0].args.get("rule").map(String::as_str), Some("L3-001"));
+        let c = &out.commands["bar"];
+        assert!(c.consent_only);
+        assert_eq!(c.list.len(), 1);
+    }
+
+    #[test]
+    fn no_commands_means_no_consent_only() {
+        let out = layer(&small("boolean"), &format!("{CLOCK}toggle_label\n"));
+        assert!(out.findings.iter().all(|f| f.rule != "L3-005"));
+        let c = &out.commands["bar"];
+        assert!(!c.consent_only && c.list.is_empty() && c.digest.is_none());
+    }
+
+    #[test]
+    fn a_with_commands_output_that_fails_l3_is_a_validator_bug() {
+        // L4-002 writes `update_check: false`, which this schema refuses.
+        let out = layer(&small("string"), &format!("{CLOCK}toggle_label\n"));
+        let l3: Vec<_> = out.findings.iter().filter(|f| f.rule == "L3-005").collect();
+        assert_eq!(l3.len(), 1);
+        assert_eq!(l3[0].severity, Severity::Error);
+        assert_eq!(l3[0].args.get("output").map(String::as_str), Some("with"));
+    }
+
+    /// The digest ignores lines but not commands (spec 004 §6.1).
+    #[test]
+    fn the_commands_digest_ignores_moved_lines_only() {
+        let schema = schema::pinned().expect("pinned");
+        let run = |src: &str| layer(schema, src).commands["bar"].clone();
+        let a = run(&format!("{CLOCK}exec notepad\n"));
+        let moved = run(&format!("\n\n{CLOCK}exec notepad\n"));
+        let changed = run(&format!("{CLOCK}exec calc\n"));
+        assert_eq!(a.list[0].line + 2, moved.list[0].line);
+        assert_eq!(a.digest, moved.digest);
+        assert_ne!(a.digest, changed.digest);
+        let d = a.digest.expect("digest");
+        assert_eq!(d.len(), 64);
+        assert!(
+            d.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(a.list[0].id, "cmd-1");
+        assert_eq!(a.losing.len(), 1);
+        assert_eq!(a.losing[0].effects, [Effect::CallbackNeutralized]);
+    }
+
+    /// PR 14 review finding 2: the digest is over the raw command, so two
+    /// commands that display alike still differ.
+    #[test]
+    fn the_digest_is_over_the_raw_command() {
+        let schema = schema::pinned().expect("pinned");
+        let run = |src: &str| layer(schema, src).commands["bar"].clone();
+        let literal = run(&format!("{CLOCK}'exec cmd /c echo hi\\u{{A}}x'\n"));
+        let newline = run(&format!("{CLOCK}\"exec cmd /c echo hi\\nx\"\n"));
+        assert_eq!(newline.list[0].raw, "exec cmd /c echo hi\\u{A}x");
+        assert_ne!(literal.digest, newline.digest);
     }
 }

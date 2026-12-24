@@ -2,9 +2,9 @@
 
 Read this at the start of every conversation and after every compaction. It is short on purpose. History and reasons live in `docs/decisions.md` (the full log, newest first); read the entries for the area you are about to touch, not the whole file.
 
-## Now (2026-12-18)
+## Now (2026-12-24)
 
-- **Phase:** M2 (packs and the validator, spec 004), steps 1–2 and 3a of 9 done (manifest rules, file rules L1, YAML L2, fixture harness, `winrice validate`). Step 4 (L3 schema with DP-001, DP-002, L3-006, L3-007) in review; L3-005 comes with stripping. Next: step 5, L4 commands and policy.
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–4 of 9 done (manifest rules, L1 files, L2 YAML, deprecated keys, L3 schema with WinRice's own checker, fixture harness, `winrice validate`). Step 5a (L4 root keys, callbacks, keybindings, named actions, command list, stripping of those, L3-005) in review. Next: step 5b (L4-020…032: widgets, command items, placeholders, labels, widget removal, L3-005's fixture).
 - **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
 - **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
 

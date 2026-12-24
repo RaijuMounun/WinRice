@@ -149,6 +149,24 @@ fn check(expected: &Value, report: &Report) -> Vec<String> {
                 c.id, want["verdict"]
             ));
         }
+        // The command list (spec 004 §10.2): its length and the widgets
+        // that lose something; a fixture without them expects none.
+        let commands = want.get("commands").and_then(Value::as_u64).unwrap_or(0);
+        if c.commands.len() as u64 != commands {
+            problems.push(format!(
+                "{}: {} commands, expected {commands}",
+                c.id,
+                c.commands.len()
+            ));
+        }
+        let losing: Vec<String> = c.widgets_losing.iter().map(|l| l.widget.clone()).collect();
+        let want_losing = want.get("widgets_losing").map(strings).unwrap_or_default();
+        if losing != want_losing {
+            problems.push(format!(
+                "{}: widgets losing {losing:?}, expected {want_losing:?}",
+                c.id
+            ));
+        }
     }
     // Component findings are compared whether or not the component is listed.
     let mut got: BTreeMap<String, Vec<String>> = BTreeMap::new();

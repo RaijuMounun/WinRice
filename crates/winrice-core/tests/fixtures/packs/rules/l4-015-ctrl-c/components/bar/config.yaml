@@ -1,0 +1,11 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      keybindings:
+        - keys: "ctrl+c"
+          action: "toggle_label"
