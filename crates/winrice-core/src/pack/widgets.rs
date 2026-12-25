@@ -536,7 +536,7 @@ fn scan(
             }
         }
         Value::Str(s) => {
-            if secret(key) && s != "env" {
+            if secret(key) && !no_secret(ty, key, s) {
                 found.hits.push(hit(
                     "L4-023",
                     Severity::Error,
@@ -574,6 +574,15 @@ fn scan(
 fn secret(key: &str) -> bool {
     ["api_key", "token", "secret", "secret_env_name", "password"].contains(&key)
         || key.ends_with("_password")
+}
+
+/// A secret field's value that holds no secret (user, 2026-12-25): `"env"`
+/// (YASB reads the user's own `.env`), empty, or YASB's default, which is
+/// `"0"` for weather's `api_key`.
+fn no_secret(ty: &str, key: &str, value: &str) -> bool {
+    value == "env"
+        || value.is_empty()
+        || (ty == "yasb.weather.WeatherWidget" && key == "api_key" && value == "0")
 }
 
 /// For a server URL or host field (L4-024), the one value allowed: YASB's

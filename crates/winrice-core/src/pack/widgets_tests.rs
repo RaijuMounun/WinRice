@@ -566,3 +566,26 @@ fn a_removed_widget_names_where_it_was_removed_from() {
     );
     assert!(run(&clock).commands[0].removed_from.is_empty());
 }
+
+/// A secret field may keep YASB's own default, which holds no secret
+/// (user, 2026-12-25): `""`, and weather's `api_key: "0"`.
+#[test]
+fn secrets_may_keep_yasb_s_default() {
+    let hits = |ty: &str, line: &str| {
+        run(&one(ty, &format!("      {line}\n")))
+            .hits
+            .iter()
+            .filter(|h| h.rule == "L4-023")
+            .count()
+    };
+    assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \"0\""), 0);
+    assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \"\""), 0);
+    assert_eq!(hits("yasb.github.GithubWidget", "token: \"\""), 0);
+    assert_eq!(
+        hits("yasb.obs.ObsWidget", "connection: {password: \"\"}"),
+        0
+    );
+    assert_eq!(hits("yasb.github.GithubWidget", "token: \"0\""), 1);
+    assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \"00\""), 1);
+    assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \" \""), 1);
+}
