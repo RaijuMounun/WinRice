@@ -316,9 +316,8 @@ fn labels_allow_only_span_markup_and_plain_format_fields() {
     for ok in [
         "<span>a</span>",
         "<SPAN style='x'>{%H}</SPAN>",
-        "a < b",
-        "<3",
-        "<",
+        "<span	class='a'>x</span><span>y</span>",
+        "__init__ without a field",
         "{icon} {a_b}",
         "{{x}}",
         "{_x_}",
@@ -337,6 +336,16 @@ fn labels_allow_only_span_markup_and_plain_format_fields() {
         ("{a.__class__}", "format_attribute"),
         ("{__x", "format_attribute"),
         ("x {a} {b.__dict__}", "format_attribute"),
+        // PR 15 review findings 1-3: a tag YASB's span removal splices
+        // together, a space after `<`, a `}` inside an index.
+        ("<span><<span>img src=x></span>", "tag"),
+        ("<sp<span>an>", "tag"),
+        ("< img src=x>", "tag"),
+        ("a < b", "tag"),
+        ("<3", "tag"),
+        ("<", "tag"),
+        ("{0[}].__class__.__mro__}", "format_attribute"),
+        ("__x__ {a}", "format_attribute"),
     ] {
         assert_eq!(markup(bad), Some(why), "{bad}");
     }
@@ -356,6 +365,36 @@ fn every_label_like_string_is_checked_and_nothing_else() {
             "L4-032 widgets.w.options.tooltip_label",
             "L4-032 widgets.w.options.menu_labels.shutdown",
             "L4-032 widgets.w.options.menu_labels.list[0]",
+            "L4-032 widgets.w.options.title",
+        ]
+    );
+}
+
+/// PR 15 review finding 7: titles, icons and tooltips reach rich-text
+/// labels too.
+#[test]
+fn titles_icons_and_tooltips_are_checked_like_labels() {
+    let src = one(
+        HOME,
+        r#"      power_menu: false
+      menu_list:
+        - {title: "<img src=x>", uri: "x:"}
+      icons:
+        a: "<img>"
+      tooltip: "<img>"
+      class_name: "<img>"
+"#,
+    );
+    let got: Vec<String> = rules(&run(&src))
+        .into_iter()
+        .filter(|r| r.starts_with("L4-032"))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "L4-032 widgets.w.options.menu_list[0].title",
+            "L4-032 widgets.w.options.icons.a",
+            "L4-032 widgets.w.options.tooltip",
         ]
     );
 }
@@ -419,4 +458,111 @@ fn odd_shapes_are_left_to_l3() {
         );
         let _ = stripped(src);
     }
+}
+
+/// PR 15 review finding 4: the digest sees a home item's shell mode and
+/// argument boundaries, and the entry shows the boundaries.
+#[test]
+fn a_home_item_s_whole_entry_counts() {
+    let item = |rest: &str| {
+        let src = one(
+            HOME,
+            &format!(
+                "      power_menu: false\n      menu_list:\n        - {{title: \"a\", command: \"x\"{rest}}}\n"
+            ),
+        );
+        run(&src).commands.remove(0)
+    };
+    let plain = item("");
+    let empty = item(", args: []");
+    let shell = item(", shell: true");
+    assert_eq!(plain.raw, empty.raw);
+    assert_ne!(plain.extra, empty.extra);
+    assert_ne!(plain.extra, shell.extra);
+    assert_eq!(item(", args: [\"a b\", \"c\"]").raw, "x \"a b\" c");
+    assert_eq!(item(", args: [\"a\", \"b\"]").raw, "x a b");
+    assert!(
+        plain
+            .extra
+            .as_deref()
+            .is_some_and(|e| e.contains("\"title\":\"a\""))
+    );
+}
+
+/// PR 15 review findings 5 and 6: an `applications` launch command is its
+/// own entry, and the strings a command runs with count as commands.
+#[test]
+fn launch_commands_and_arguments_are_commands() {
+    let apps = one(
+        "yasb.applications.ApplicationsWidget",
+        "      label: \"x\"\n      app_list:\n        - {icon: \"i\", launch: \"powershell -enc AAAA\"}\n        - {icon: \"i\", launch: \"\"}\n",
+    );
+    let f = run(&apps);
+    let mut got: Vec<(&str, &str, Kind, &str, Effect)> = f
+        .commands
+        .iter()
+        .map(|d| {
+            (
+                d.path.as_str(),
+                d.raw.as_str(),
+                d.kind,
+                d.trigger.as_str(),
+                d.effect,
+            )
+        })
+        .collect();
+    // The command list is put in key-path order later.
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            (
+                "widgets.w",
+                "yasb.applications.ApplicationsWidget",
+                Kind::Command,
+                "widget-ui",
+                Effect::WidgetRemoved
+            ),
+            (
+                "widgets.w.options.app_list[0].launch",
+                "powershell -enc AAAA",
+                Kind::Command,
+                "widget-ui",
+                Effect::WidgetRemoved
+            ),
+        ]
+    );
+    let menu = one(
+        HOME,
+        "      power_menu: false\n      menu_list:\n        - {title: \"r\", command: \"powershell\", args: [\"-File\", \"s\"]}\n        - {title: \"u\", uri: \"x:\", args: [\"y\"]}\n",
+    );
+    assert_eq!(
+        run(&menu).command_strings,
+        [
+            "widgets.w.options.menu_list[0].args[0]",
+            "widgets.w.options.menu_list[0].args[1]"
+        ]
+    );
+}
+
+/// PR 15 review finding 8: a removed widget names where it was removed from.
+#[test]
+fn a_removed_widget_names_where_it_was_removed_from() {
+    let src = "bars:\n  main:\n    style_adaptive_exclude: [\"c\"]\n    widgets:\n      left: [\"c\", \"g\"]\n      right: [\"k\"]\n  b2:\n    widgets:\n      center: [\"c\"]\nwidgets:\n  c:\n    type: \"yasb.obs.ObsWidget\"\n  k:\n    type: \"yasb.clock.ClockWidget\"\n  g:\n    type: \"yasb.grouper.GrouperWidget\"\n    options:\n      widgets: [\"c\"]\n      collapse_options:\n        exclude_widgets: [\"c\"]\n";
+    let f = run(src);
+    assert_eq!(
+        f.commands[0].removed_from,
+        [
+            "bars.main.widgets.left",
+            "bars.main.style_adaptive_exclude",
+            "bars.b2.widgets.center",
+            "widgets.g.options.widgets",
+            "widgets.g.options.collapse_options.exclude_widgets",
+        ]
+    );
+    let clock = one(
+        HOME,
+        "      power_menu: false\n      menu_list: [{title: \"a\", command: \"x\"}]\n",
+    );
+    assert!(run(&clock).commands[0].removed_from.is_empty());
 }

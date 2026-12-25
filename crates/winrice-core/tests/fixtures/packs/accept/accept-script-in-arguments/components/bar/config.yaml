@@ -1,0 +1,20 @@
+bars:
+  main:
+    widgets:
+      left: ["h", "apps"]
+widgets:
+  h:
+    type: "yasb.home.HomeWidget"
+    options:
+      power_menu: false
+      menu_list:
+        - title: "Run"
+          command: "powershell"
+          args: ["-File", "${COMPONENT}/scripts/a.ps1"]
+  apps:
+    type: "yasb.applications.ApplicationsWidget"
+    options:
+      label: "x"
+      app_list:
+        - icon: "${COMPONENT}/assets/a.png"
+          launch: "${COMPONENT}/scripts/a.ps1"

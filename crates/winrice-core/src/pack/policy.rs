@@ -107,6 +107,8 @@ pub struct Draft {
     /// More of what the user consents to, for the digest only: a removed
     /// widget's whole entry (L4-020), so a change to it asks again.
     pub extra: Option<String>,
+    /// For a removed widget, the lists it was named in (§6.1).
+    pub removed_from: Vec<String>,
 }
 
 /// What [`check`] found.
@@ -114,6 +116,9 @@ pub struct Draft {
 pub struct Found {
     pub hits: Vec<Hit>,
     pub commands: Vec<Draft>,
+    /// Key paths of other strings a command runs with (a home item's
+    /// `args`): they may name a script too (L4-026).
+    pub command_strings: Vec<String>,
 }
 
 /// How a callback or hotkey action string is handled.
@@ -251,6 +256,7 @@ fn root_keys(pairs: &mut Vec<(String, Node)>, found: &mut Found) {
                 raw: raw.clone(),
                 effect: Effect::KeyRemoved,
                 extra: None,
+                removed_from: Vec::new(),
             });
         }
     }
@@ -307,6 +313,7 @@ fn widget(name: &str, w: &mut Node, found: &mut Found) {
                         raw: s.clone(),
                         effect: Effect::CallbackNeutralized,
                         extra: None,
+                        removed_from: Vec::new(),
                     });
                 }
             }
@@ -409,6 +416,7 @@ fn binding(
                 raw: s.clone(),
                 effect: Effect::BindingRemoved,
                 extra: None,
+                removed_from: Vec::new(),
             });
         }
     }

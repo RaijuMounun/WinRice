@@ -31,6 +31,15 @@ Reversible details within spec 004 §5.6 and §6, decided in step 5b; listed in 
 - **Script placeholders are the component's own:** a command may name `${COMPONENT}/scripts/<file>` (flat, existing) only; `${COMPONENT:<id>}` in a command is refused, since another component's scripts install only with that component's consent. L4-027 looks at flat `.ps1`/`.bat`/`.cmd`/`.vbs` files only (L1 refuses the rest).
 - **Kinds and triggers of default-deny widgets:** `CustomWidget` `command`, `timer <ms>` (YASB's default 120000) or `startup` with `run_once`; launchers (`applications`, `launchpad`, `quick_launch`, `vscode`, `komorebi.control`) and `cava` `command`; the rest `widget`, trigger `startup` (launchers `widget-ui`).
 - **Field matching:** L4-023 matches the secret key names anywhere under a widget's `options`; L4-024's `host` keeps YASB's default only for `glucose_monitor` (`""`) and `obs` (`localhost`), so any other `host` fails; L4-032 checks every string under a key containing `label` (also `menu_labels` maps). Secrets are strict as specified: only `"env"`, so `api_key: ""` fails too.
+- **PR 15 review (Sonnet, 8 findings, all fixed with a failing test first):**
+  - Labels: every `<` must open `<span` or `</span`, followed by `>` or a space. This closes tags spliced through YASB's span removal and `< img`.
+  - A string with both `{` and `__` is refused.
+  - A home item's whole entry is in the digest (`shell`, `args`), and its arguments are shown quoted.
+  - `applications` launch commands are their own entries.
+  - A removed widget is risk-tagged by all its strings.
+  - Strings in a home item's `args` may call a script.
+  - `widget-removed` entries name the lists they were taken from.
+  - L4-032 also checks `title`, `icon` and `tooltip` keys. This is stricter than the spec row ("label-like"), and the spec wording waits for the user's approval.
 
 ## 2026-12-23: L4 callback verbs, from YASB's source
 

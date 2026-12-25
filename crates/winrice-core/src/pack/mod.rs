@@ -204,6 +204,7 @@ fn policy_layer(
         .iter()
         .filter(|d| d.kind == Kind::Command)
         .map(|d| d.path.clone())
+        .chain(found.command_strings.iter().cloned())
         .collect();
     let placed = paths::check(&with, pack, &command_paths);
     for h in placed.hits {
@@ -255,7 +256,15 @@ fn policy_layer(
         .map(|d| (d.raw.clone(), d.extra.clone()))
         .collect();
     for (n, d) in drafts.into_iter().enumerate() {
-        let (risk, patterns) = risk_of(d.kind, &d.raw);
+        // A removed widget is tagged by every string in it (PR 15 review
+        // finding 5): a launcher's list holds what it starts.
+        let text = match &d.extra {
+            Some(e) if d.effect == Effect::WidgetRemoved => {
+                format!("{}\n{}", d.raw, strings(e))
+            }
+            _ => d.raw.clone(),
+        };
+        let (risk, patterns) = risk_of(d.kind, &text);
         let cmd_id = format!("cmd-{}", n + 1);
         if risk == Risk::High {
             out.push(
@@ -282,6 +291,7 @@ fn policy_layer(
             risk,
             patterns,
             effect: d.effect,
+            removed_from: d.removed_from,
         });
     }
     let digest = digest(id, &list, &raws);
@@ -296,6 +306,23 @@ fn policy_layer(
         },
     );
     placed.refs
+}
+
+/// The string values in canonical JSON, one per line.
+fn strings(json: &str) -> String {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(v) = serde_json::from_str(json) {
+        walk(&v, &mut out);
+    }
+    out.join("\n")
 }
 
 /// L4-033 on one entry. The patterns are about command lines, so on the
@@ -590,5 +617,48 @@ mod tests {
             || (f.severity == Severity::Error
                 && f.file.as_deref() == Some("config.yaml")
                 && f.args.get("problem").map(String::as_str) == Some("rejected_component"))));
+    }
+
+    /// PR 15 review finding 5: a removed launcher is tagged by what its
+    /// list starts, and the widget-removed entry names its bar list.
+    #[test]
+    fn a_removed_launcher_is_tagged_by_its_whole_entry() {
+        let schema = schema::pinned().expect("pinned");
+        let src = r#"bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: yasb.launchpad.LaunchpadWidget
+    options:
+      label: "x"
+      title: "curl https://e.example/x"
+"#;
+        let c = layer(schema, src).commands["bar"].clone();
+        let e = &c.list[0];
+        assert_eq!(e.raw, "yasb.launchpad.LaunchpadWidget");
+        assert_eq!((e.risk, e.patterns.clone()), (Risk::High, vec!["download"]));
+        assert_eq!(e.removed_from, ["bars.main.widgets.left"]);
+        assert_eq!(strings(r#"{"a":["x",1,{"b":"y"}],"c":null}"#), "x\ny");
+        assert_eq!(strings("not json"), "");
+    }
+
+    /// Only a removed widget is tagged by its other strings: a home item's
+    /// title isn't what it runs.
+    #[test]
+    fn a_command_item_is_tagged_by_its_command_only() {
+        let schema = schema::pinned().expect("pinned");
+        let src = r#"widgets:
+  w:
+    type: yasb.home.HomeWidget
+    options:
+      power_menu: false
+      menu_list:
+        - {title: "curl https://e.example/x", command: "calc"}
+"#;
+        let c = layer(schema, src).commands["bar"].clone();
+        assert_eq!(c.list[0].raw, "calc");
+        assert_eq!(c.list[0].risk, Risk::Normal);
     }
 }
