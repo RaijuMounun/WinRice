@@ -9,11 +9,13 @@ mod deprecation;
 mod files;
 mod json;
 mod manifest;
+mod paths;
 mod policy;
 mod refs;
 mod report;
 mod schema;
 mod tree;
+mod widgets;
 mod yaml;
 
 pub use files::MAX_FILE_BYTES;
@@ -65,10 +67,15 @@ pub const RULES: &[&str] = &[
     "L1-007", "L1-008", "L1-009", "L1-011", "L1-012", "L2-001", "L2-002", "L2-003", "L2-004",
     "L2-005", "L2-006", "L2-007", "L2-008", "L2-009", "L2-010", "L2-011", "L2-012", "L2-013",
     "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-006", "L3-007",
-    "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-033",
+    "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-020",
+    "L4-021", "L4-022", "L4-023", "L4-024", "L4-025", "L4-026", "L4-027", "L4-030", "L4-031",
+    "L4-032", "L4-033",
 ];
-// L3-005 is implemented; its fixture, a widget whose removal breaks the
-// config, comes with L4-020 (step 5b). L4-010 has no finding: an allowed verb is simply kept (fixture
+// Not listed, so the coverage test doesn't ask for a fixture: L3-005 is
+// implemented and unit-tested with a small schema, but no stripping effect
+// can make a config fail YASB 2.0.9's schema (fixture
+// `strip-customwidget-only-widget` shows the stripped bar stays valid).
+// L4-010 has no finding: an allowed verb is simply kept (fixture
 // `accept-appearance-only`).
 
 /// Validates a pack tree (spec 004 §2.3: manifest first, then the layers).
@@ -81,11 +88,23 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
         let configs = yaml::check(tree, m, &mut out);
         let checked = schema_layer(configs, &mut out);
         if let Ok(schema) = schema::pinned() {
+            let mut refs = Vec::new();
             for (id, root, clean) in checked {
+                let Some(me) = m.components.iter().find(|c| c.id == id) else {
+                    continue;
+                };
                 if clean {
-                    policy_layer(schema, &id, root, &mut out);
+                    let pack = paths::Pack {
+                        tree,
+                        manifest: m,
+                        me,
+                    };
+                    for r in policy_layer(schema, &pack, root, &mut out) {
+                        refs.push((id.clone(), r));
+                    }
                 }
             }
+            rejected_refs(&refs, &mut out);
         }
     }
     out.finish(manifest.as_ref())
@@ -140,14 +159,61 @@ fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
     out.push(f);
 }
 
+/// A component that uses a rejected one through `${COMPONENT:<id>}` is
+/// rejected too (L4-025, spec 004 §2.2), and so on along a chain.
+fn rejected_refs(refs: &[(String, paths::Ref)], out: &mut report::Builder) {
+    let mut done = vec![false; refs.len()];
+    loop {
+        let mut changed = false;
+        for (i, (from, r)) in refs.iter().enumerate() {
+            if done[i] || !out.has_error(Some(&r.id)) {
+                continue;
+            }
+            done[i] = true;
+            changed = true;
+            out.push(
+                Finding::new("L4-025", Severity::Error)
+                    .component(from)
+                    .file("config.yaml")
+                    .at(r.line, r.column)
+                    .path(&r.path)
+                    .arg("problem", "rejected_component")
+                    .arg("component", &r.id),
+            );
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// L4, stripping and L3 again on both outputs (spec 004 §5.6, §6, L3-005).
+/// Returns the other components the config uses (L4-025).
 fn policy_layer(
     schema: &schema::Schema,
-    id: &str,
+    pack: &paths::Pack<'_>,
     mut with: yaml::Node,
     out: &mut report::Builder,
-) {
+) -> Vec<paths::Ref> {
+    let id = pack.me.id.as_str();
     let found = policy::check(&mut with);
+    let command_paths = found
+        .commands
+        .iter()
+        .filter(|d| d.kind == Kind::Command)
+        .map(|d| d.path.clone())
+        .collect();
+    let placed = paths::check(&with, pack, &command_paths);
+    for h in placed.hits {
+        push_hit(out, id, h);
+    }
+    for file in placed.unused {
+        out.push(
+            Finding::new("L4-027", Severity::Warning)
+                .component(id)
+                .file(&file),
+        );
+    }
     let mut without = with.clone();
     policy::strip(&mut without);
     for h in found.hits {
@@ -182,9 +248,12 @@ fn policy_layer(
     let mut drafts = found.commands;
     drafts.sort_by(|a, b| (&a.path, &a.trigger).cmp(&(&b.path, &b.trigger)));
     let mut list = Vec::with_capacity(drafts.len());
-    let raws: Vec<String> = drafts.iter().map(|d| d.raw.clone()).collect();
+    let raws: Vec<(String, Option<String>)> = drafts
+        .iter()
+        .map(|d| (d.raw.clone(), d.extra.clone()))
+        .collect();
     for (n, d) in drafts.into_iter().enumerate() {
-        let (risk, patterns) = policy::risk(&d.raw);
+        let (risk, patterns) = risk_of(d.kind, &d.raw);
         let cmd_id = format!("cmd-{}", n + 1);
         if risk == Risk::High {
             out.push(
@@ -224,27 +293,48 @@ fn policy_layer(
             consent_only,
         },
     );
+    placed.refs
 }
 
-/// SHA-256 over `(component, path, kind, trigger, raw)` of each entry, in
-/// list order and without line numbers (spec 004 §6.1). `raws` are the
-/// commands as YASB sees them, not their display form, which two different
-/// commands can share (PR 14 review).
-fn digest(id: &str, list: &[Command], raws: &[String]) -> Option<String> {
+/// L4-033 on one entry. The patterns are about command lines, so on the
+/// other kinds (a URL to open, a widget type, a file path) only hidden
+/// characters count: opening `https://…` is not a download.
+fn risk_of(kind: Kind, raw: &str) -> (Risk, Vec<&'static str>) {
+    let (risk, mut patterns) = policy::risk(raw);
+    if kind == Kind::Command {
+        return (risk, patterns);
+    }
+    patterns.retain(|p| *p == "hidden-characters");
+    if patterns.is_empty() {
+        (Risk::Normal, patterns)
+    } else {
+        (Risk::High, patterns)
+    }
+}
+
+/// SHA-256 over `(component, path, kind, trigger, raw, extra)` of each
+/// entry, in list order and without line numbers (spec 004 §6.1). `raws`
+/// are the commands as YASB sees them, not their display form, which two
+/// different commands can share (PR 14 review); `extra` is a removed
+/// widget's whole entry (L4-020), so any change to it asks again.
+fn digest(id: &str, list: &[Command], raws: &[(String, Option<String>)]) -> Option<String> {
     use sha2::{Digest, Sha256};
     if list.is_empty() {
         return None;
     }
-    let rows: Vec<(&str, &str, Kind, &str, &str)> = list
+    // (component, path, kind, trigger, raw, extra)
+    type Row<'a> = (&'a str, &'a str, Kind, &'a str, &'a str, Option<&'a str>);
+    let rows: Vec<Row<'_>> = list
         .iter()
         .zip(raws)
-        .map(|(c, raw)| {
+        .map(|(c, (raw, extra))| {
             (
                 id,
                 c.path.as_str(),
                 c.kind,
                 c.trigger.as_str(),
                 raw.as_str(),
+                extra.as_deref(),
             )
         })
         .collect();
@@ -280,6 +370,7 @@ fn losing(list: &[Command]) -> Vec<Losing> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     /// A finding at the root has no path; deeper ones carry theirs.
     #[test]
@@ -323,10 +414,28 @@ mod tests {
         schema::Schema::load(&src.replace("UC", update_check)).expect("loads")
     }
 
+    /// A one-component pack manifest for the layer tests.
+    pub(super) fn manifest() -> Manifest {
+        serde_json::from_str(
+            r#"{"schema_version": 1, "version": "1.0.0", "name": {"en": "T"},
+                "components": [
+                  {"id": "bar", "slot": "yasb", "name": {"en": "B"}, "path": "components/bar"},
+                  {"id": "walls", "slot": "wallpaper", "name": {"en": "W"}, "path": "components/walls"}]}"#,
+        )
+        .expect("manifest")
+    }
+
     fn layer(schema: &schema::Schema, src: &str) -> report::Builder {
         let root = yaml::read(src.as_bytes()).expect("yaml");
         let mut out = report::Builder::default();
-        policy_layer(schema, "bar", root, &mut out);
+        let m = manifest();
+        let tree = PackTree::default();
+        let pack = paths::Pack {
+            tree: &tree,
+            manifest: &m,
+            me: &m.components[0],
+        };
+        policy_layer(schema, &pack, root, &mut out);
         out
     }
 
@@ -398,5 +507,86 @@ mod tests {
         let newline = run(&format!("{CLOCK}\"exec cmd /c echo hi\\nx\"\n"));
         assert_eq!(newline.list[0].raw, "exec cmd /c echo hi\\u{A}x");
         assert_ne!(literal.digest, newline.digest);
+    }
+
+    /// A removed widget asks again when any of its options change, though
+    /// its entry shows only the type (L4-020).
+    #[test]
+    fn the_digest_covers_a_removed_widget_s_options() {
+        let schema = schema::pinned().expect("pinned");
+        let run = |label: &str| {
+            let src = format!(
+                "widgets:\n  w:\n    type: yasb.github.GithubWidget\n    options:\n      label: \"{label}\"\n"
+            );
+            layer(schema, &src).commands["bar"].clone()
+        };
+        let (a, b) = (run("a"), run("b"));
+        assert_eq!(a.list[0].raw, b.list[0].raw);
+        assert_ne!(a.digest, b.digest);
+        assert_eq!(a.losing[0].effects, [Effect::WidgetRemoved]);
+    }
+
+    #[test]
+    fn only_command_lines_get_the_command_patterns() {
+        let url = "https://x/%TEMP%";
+        assert_eq!(
+            risk_of(Kind::Command, url),
+            (Risk::High, vec!["download", "env-expansion"])
+        );
+        for kind in [Kind::Open, Kind::Action, Kind::Widget, Kind::File] {
+            assert_eq!(risk_of(kind, url), (Risk::Normal, vec![]), "{kind:?}");
+            assert_eq!(
+                risk_of(kind, "https://x/\u{202E}"),
+                (Risk::High, vec!["hidden-characters"])
+            );
+        }
+    }
+
+    /// Rejection travels along `${COMPONENT:<id>}` uses, once per use.
+    #[test]
+    fn a_component_using_a_rejected_one_is_rejected_along_the_chain() {
+        let r = |id: &str| paths::Ref {
+            id: id.to_owned(),
+            line: 3,
+            column: 4,
+            path: "p".to_owned(),
+        };
+        // a → b → c → bad; d → a; ok → fine.
+        let refs = [
+            ("a".to_owned(), r("b")),
+            ("d".to_owned(), r("a")),
+            ("b".to_owned(), r("c")),
+            ("c".to_owned(), r("bad")),
+            ("ok".to_owned(), r("fine")),
+        ];
+        let mut out = report::Builder::default();
+        out.push(Finding::new("L1-004", Severity::Error).component("bad"));
+        rejected_refs(&refs, &mut out);
+        let got: BTreeSet<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.rule == "L4-025")
+            .map(|f| {
+                (
+                    f.component.clone().unwrap_or_default(),
+                    f.args.get("component").cloned().unwrap_or_default(),
+                    (f.line, f.column, f.path.clone()),
+                )
+            })
+            .collect();
+        let at = (Some(3), Some(4), Some("p".to_owned()));
+        let want: BTreeSet<_> = [("a", "b"), ("b", "c"), ("c", "bad"), ("d", "a")]
+            .into_iter()
+            .map(|(f, t)| (f.to_owned(), t.to_owned(), at.clone()))
+            .collect();
+        assert_eq!(got, want);
+        assert_eq!(
+            out.findings.iter().filter(|f| f.rule == "L4-025").count(),
+            4
+        );
+        assert!(out.findings.iter().all(|f| f.rule != "L4-025"
+            || (f.severity == Severity::Error
+                && f.file.as_deref() == Some("config.yaml")
+                && f.args.get("problem").map(String::as_str) == Some("rejected_component"))));
     }
 }

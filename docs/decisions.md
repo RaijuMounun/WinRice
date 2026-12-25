@@ -23,6 +23,15 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-25: M2 step 5b, details decided while implementing L4-020…032
+Reversible details within spec 004 §5.6 and §6, decided in step 5b; listed in the PR for the user to check.
+- **L3-005 has no fixture:** with YASB 2.0.9's schema no stripping effect can make a config fail L3 (empty lists are valid, references go with the widget). L3-005 stays implemented and unit-tested with a small schema, outside `RULES`; `strip/strip-customwidget-only-widget` shows a removed `CustomWidget` takes its bar, grouper and `style_adaptive_exclude` references with it, so the stripped bar stays valid.
+- **Digest covers removed widgets whole:** an L4-020 entry shows the widget type (or a `CustomWidget`'s `run_cmd`); the digest also hashes the whole widget entry as canonical JSON, so a change to a launcher's list or a monitor's settings asks for consent again (extends §6.1's tuple).
+- **High-risk patterns are for command lines:** on `open`, `action`, `widget` and `file` entries only hidden characters count (opening `https://…` is not a download, §6.1 says "in a command").
+- **Script placeholders are the component's own:** a command may name `${COMPONENT}/scripts/<file>` (flat, existing) only; `${COMPONENT:<id>}` in a command is refused, since another component's scripts install only with that component's consent. L4-027 looks at flat `.ps1`/`.bat`/`.cmd`/`.vbs` files only (L1 refuses the rest).
+- **Kinds and triggers of default-deny widgets:** `CustomWidget` `command`, `timer <ms>` (YASB's default 120000) or `startup` with `run_once`; launchers (`applications`, `launchpad`, `quick_launch`, `vscode`, `komorebi.control`) and `cava` `command`; the rest `widget`, trigger `startup` (launchers `widget-ui`).
+- **Field matching:** L4-023 matches the secret key names anywhere under a widget's `options`; L4-024's `host` keeps YASB's default only for `glucose_monitor` (`""`) and `obs` (`localhost`), so any other `host` fails; L4-032 checks every string under a key containing `label` (also `menu_labels` maps). Secrets are strict as specified: only `"env"`, so `api_key: ""` fails too.
+
 ## 2026-12-23: L4 callback verbs, from YASB's source
 
 - **Verb lists:** each widget type's verbs come from YASB 2.0.9's `register_callback` calls, read by a subagent (`docs/research/2026-12-23-yasb-callback-verbs.md`, data in `crates/winrice-core/data/yasb-2.0.9/callback-verbs.json`). They replace the coarse list of the 2026-12-02 note.

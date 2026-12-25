@@ -1,7 +1,8 @@
-//! L4 commands and policy, first part (spec 004 §5.6): root keys
-//! (L4-001…003), callbacks and keybindings (L4-010…015), named actions
-//! (§6.3) and high-risk tagging (L4-033). Widgets, command items,
-//! placeholders and labels (L4-020…032) come in the second part.
+//! L4 commands and policy (spec 004 §5.6): root keys (L4-001…003),
+//! callbacks and keybindings (L4-010…015), named actions (§6.3) and
+//! high-risk tagging (L4-033). Widgets, command items, secrets and labels
+//! (L4-020…024, L4-030…032) are in `widgets`, placeholders and paths
+//! (L4-025…027) in `paths`.
 //!
 //! [`check`] runs on the tree L3 accepted: it applies the `remove` and
 //! `info` rewrites in place (both outputs get them) and returns the hits
@@ -103,6 +104,9 @@ pub struct Draft {
     /// The string as YASB would see it, unescaped.
     pub raw: String,
     pub effect: Effect,
+    /// More of what the user consents to, for the digest only: a removed
+    /// widget's whole entry (L4-020), so a change to it asks again.
+    pub extra: Option<String>,
 }
 
 /// What [`check`] found.
@@ -135,11 +139,13 @@ pub fn check(root: &mut Node) -> Found {
             widget(name, w, &mut found);
         }
     }
+    super::widgets::check(root, &mut found);
     found
 }
 
 /// Turns the checked tree into the without-commands output (§6.2).
 pub fn strip(root: &mut Node) {
+    super::widgets::strip(root);
     let Value::Map(pairs) = &mut root.value else {
         return;
     };
@@ -244,6 +250,7 @@ fn root_keys(pairs: &mut Vec<(String, Node)>, found: &mut Found) {
                 column: node.column,
                 raw: raw.clone(),
                 effect: Effect::KeyRemoved,
+                extra: None,
             });
         }
     }
@@ -299,6 +306,7 @@ fn widget(name: &str, w: &mut Node, found: &mut Found) {
                         column: cb.column,
                         raw: s.clone(),
                         effect: Effect::CallbackNeutralized,
+                        extra: None,
                     });
                 }
             }
@@ -400,6 +408,7 @@ fn binding(
                 column: a.column,
                 raw: s.clone(),
                 effect: Effect::BindingRemoved,
+                extra: None,
             });
         }
     }
@@ -665,7 +674,7 @@ pub fn display(raw: &str) -> String {
         .collect()
 }
 
-fn hit(
+pub(super) fn hit(
     rule: &'static str,
     severity: Severity,
     node: &Node,
@@ -682,7 +691,7 @@ fn hit(
     }
 }
 
-fn widget_type(w: &Node) -> Option<String> {
+pub(super) fn widget_type(w: &Node) -> Option<String> {
     match get(map(w), "type") {
         Some(Node {
             value: Value::Str(t),
@@ -692,29 +701,32 @@ fn widget_type(w: &Node) -> Option<String> {
     }
 }
 
-fn options_mut(w: &mut Node) -> Option<&mut Vec<(String, Node)>> {
+pub(super) fn options_mut(w: &mut Node) -> Option<&mut Vec<(String, Node)>> {
     match &mut w.value {
         Value::Map(m) => map_mut(m, "options"),
         _ => None,
     }
 }
 
-fn map(n: &Node) -> &[(String, Node)] {
+pub(super) fn map(n: &Node) -> &[(String, Node)] {
     match &n.value {
         Value::Map(m) => m,
         _ => &[],
     }
 }
 
-fn get<'a>(pairs: &'a [(String, Node)], key: &str) -> Option<&'a Node> {
+pub(super) fn get<'a>(pairs: &'a [(String, Node)], key: &str) -> Option<&'a Node> {
     pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-fn get_mut<'a>(pairs: &'a mut [(String, Node)], key: &str) -> Option<&'a mut Node> {
+pub(super) fn get_mut<'a>(pairs: &'a mut [(String, Node)], key: &str) -> Option<&'a mut Node> {
     pairs.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-fn map_mut<'a>(pairs: &'a mut [(String, Node)], key: &str) -> Option<&'a mut Vec<(String, Node)>> {
+pub(super) fn map_mut<'a>(
+    pairs: &'a mut [(String, Node)],
+    key: &str,
+) -> Option<&'a mut Vec<(String, Node)>> {
     match get_mut(pairs, key) {
         Some(Node {
             value: Value::Map(m),

@@ -1,0 +1,13 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "x"
+      class_name: "c"
+      exec_options:
+        run_cmd: "powershell -c Get-Date"
+        run_interval: 5000

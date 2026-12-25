@@ -1,0 +1,12 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.home.HomeWidget"
+    options:
+      power_menu: false
+      menu_list:
+        - title: "Site"
+          uri: "https://example.com"

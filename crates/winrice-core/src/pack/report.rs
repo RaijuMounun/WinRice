@@ -233,7 +233,7 @@ impl Builder {
         self.findings.push(f);
     }
 
-    fn has_error(&self, component: Option<&str>) -> bool {
+    pub(super) fn has_error(&self, component: Option<&str>) -> bool {
         self.findings
             .iter()
             .any(|f| f.severity == Severity::Error && f.component.as_deref() == component)

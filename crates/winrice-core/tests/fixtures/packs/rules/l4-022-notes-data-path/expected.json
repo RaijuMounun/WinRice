@@ -1,0 +1,1 @@
+{"pack":"ok","findings":[],"components":{"bar":{"verdict":"consent","findings":["L4-022@config.yaml:9"],"commands":1,"widgets_losing":["w"]}}}

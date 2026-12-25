@@ -634,7 +634,8 @@ mod tests {
                 d("components/bar/scripts"),
                 f("components/bar/scripts/s.ps1", b"#")
             ]),
-            Vec::<String>::new()
+            // L1 accepts it; no command names it (L4-027).
+            ["L4-027@scripts/s.ps1"]
         );
         assert_eq!(
             run(vec![

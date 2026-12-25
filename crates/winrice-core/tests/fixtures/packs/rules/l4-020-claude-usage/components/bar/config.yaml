@@ -1,0 +1,9 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.claude_usage.ClaudeUsageWidget"
+    options:
+      label: "x"

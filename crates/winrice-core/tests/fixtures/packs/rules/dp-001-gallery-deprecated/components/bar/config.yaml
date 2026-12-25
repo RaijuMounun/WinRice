@@ -6,7 +6,7 @@ widgets:
   w:
     type: "yasb.wallpapers.WallpapersWidget"
     options:
-      image_path: "C:/walls"
+      image_path: "${COMPONENT}/assets/walls"
       gallery:
         blur: true
         image_width: 120

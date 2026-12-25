@@ -1,0 +1,9 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.weather.WeatherWidget"
+    options:
+      api_key: "abc123"

@@ -1,0 +1,9 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.notes.NotesWidget"
+    options:
+      data_path: "C:/Users/x/notes.json"
