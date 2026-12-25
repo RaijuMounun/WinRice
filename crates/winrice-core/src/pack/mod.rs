@@ -5,6 +5,7 @@
 //! Built step by step in M2; [`RULES`] lists the rules implemented so far, and
 //! the fixture tests fail if one of them has no fixture (spec 004 §10.4).
 
+mod css;
 mod deprecation;
 mod files;
 mod json;
@@ -69,7 +70,8 @@ pub const RULES: &[&str] = &[
     "L2-014", "DP-001", "DP-002", "L3-001", "L3-002", "L3-003", "L3-004", "L3-006", "L3-007",
     "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-020",
     "L4-021", "L4-022", "L4-023", "L4-024", "L4-025", "L4-026", "L4-027", "L4-030", "L4-031",
-    "L4-032", "L4-033",
+    "L4-032", "L4-033", "L5-001", "L5-002", "L5-003", "L5-004", "L5-005", "L5-006", "L5-007",
+    "L5-008", "L5-009", "L5-010", "L5-011", "L5-012",
 ];
 // Not listed, so the coverage test doesn't ask for a fixture: L3-005 is
 // implemented and unit-tested with a small schema, but no stripping effect
@@ -93,12 +95,13 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                 let Some(me) = m.components.iter().find(|c| c.id == id) else {
                     continue;
                 };
+                let pack = paths::Pack {
+                    tree,
+                    manifest: m,
+                    me,
+                };
+                style_layer(&pack, &root, &mut out);
                 if clean {
-                    let pack = paths::Pack {
-                        tree,
-                        manifest: m,
-                        me,
-                    };
                     for r in policy_layer(schema, &pack, root, &mut out) {
                         refs.push((id.clone(), r));
                     }
@@ -108,6 +111,34 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
         }
     }
     out.finish(manifest.as_ref())
+}
+
+/// L5 on the component's `styles.css` (spec 004 §5.7). It reads only
+/// `system_colors` from the config, so it runs whenever L2 passed (§2.3).
+fn style_layer(pack: &paths::Pack<'_>, root: &yaml::Node, out: &mut report::Builder) {
+    let path = format!("{}/styles.css", pack.me.path);
+    let Some(e) = pack.tree.file(&path) else {
+        return; // L1-005
+    };
+    if e.bytes.len() > files::MAX_STYLES {
+        return; // L1-007
+    }
+    let colors = match &root.value {
+        yaml::Value::Map(m) => {
+            policy::get(m, "system_colors").is_some_and(|n| n.value == yaml::Value::Bool(true))
+        }
+        _ => false,
+    };
+    for h in css::check(&e.bytes, colors, pack) {
+        let mut f = Finding::new(h.rule, Severity::Error)
+            .component(&pack.me.id)
+            .file("styles.css")
+            .at(h.line, h.column);
+        for (k, v) in h.args {
+            f = f.arg(k, v);
+        }
+        out.push(f);
+    }
 }
 
 /// DP and L3 on each config that passed L2 (spec 004 §5.4, §5.5). Returns
@@ -429,6 +460,61 @@ mod tests {
                 .iter()
                 .all(|f| f.component.as_deref() == Some("bar")
                     && f.file.as_deref() == Some("config.yaml"))
+        );
+    }
+
+    /// L5 reads `styles.css` up to its size limit (L1-007 covers the rest) and
+    /// takes `system_colors` from the config.
+    #[test]
+    fn l5_runs_up_to_the_size_limit_with_the_config_s_colours() {
+        use crate::pack::tree::{Entry, EntryKind};
+        let m = manifest();
+        let rules = |css: Vec<u8>, root: yaml::Node| {
+            let t = PackTree {
+                entries: vec![Entry {
+                    path: "components/bar/styles.css".into(),
+                    kind: EntryKind::File,
+                    bytes: css,
+                }],
+            };
+            let pack = paths::Pack {
+                tree: &t,
+                manifest: &m,
+                me: &m.components[0],
+            };
+            let mut out = report::Builder::default();
+            style_layer(&pack, &root, &mut out);
+            out.findings
+                .iter()
+                .map(|f| (f.rule, f.file.clone(), f.line))
+                .collect::<Vec<_>>()
+        };
+        let sized = |len: usize| {
+            let mut css = b"@media x {}".to_vec();
+            css.resize(len, b' ');
+            css
+        };
+        let config = |s: &str| yaml::read(s.as_bytes()).expect("yaml");
+        let media = vec![("L5-004", Some("styles.css".to_owned()), Some(1))];
+        assert_eq!(rules(sized(files::MAX_STYLES), config("bars: {}\n")), media);
+        assert!(rules(sized(files::MAX_STYLES + 1), config("bars: {}\n")).is_empty());
+        let import = b"@import \"yasb_colors.css\";".to_vec();
+        assert!(rules(import.clone(), config("system_colors: true\n")).is_empty());
+        assert_eq!(
+            rules(import.clone(), config("system_colors: false\n"))[0].0,
+            "L5-003"
+        );
+        assert_eq!(
+            rules(
+                import,
+                yaml::Node {
+                    value: yaml::Value::Bool(true),
+                    line: 1,
+                    column: 1,
+                },
+            )[0]
+            .0,
+            "L5-003"
         );
     }
 

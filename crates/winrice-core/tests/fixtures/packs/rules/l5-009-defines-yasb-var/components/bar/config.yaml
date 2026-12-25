@@ -1,0 +1,10 @@
+system_colors: true
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"

@@ -1,6 +1,6 @@
 # Spec 004: Validator rules and fixtures (milestone M2)
 
-Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user. Amended 2026-12-23 (section 5.6, L4-010 and L4-012: verb list per type from source, fixed-code verbs allowed, argument shapes), decided by the user. Amended 2026-12-25 (section 5.6, L4-023 values without a secret, L4-032 on titles, icons and tooltips and the exact span rule), decided by the user.
+Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user. Amended 2026-12-23 (section 5.6, L4-010 and L4-012: verb list per type from source, fixed-code verbs allowed, argument shapes), decided by the user. Amended 2026-12-25 (section 5.7, L5-011 also covers an import or `:root` block formed in the output), approved by the user. Amended 2026-12-25 (section 5.6, L4-023 values without a secret, L4-032 on titles, icons and tooltips and the exact span rule), decided by the user.
 Inputs: spec 001 (§3 layout, §4 manifest, §6 validator, §7 consent, §11 acceptance), spec 002 (F3, F4), spec 003 (§11 CLI conventions, §13), ADR 0005 §4, ADR 0006, ADR 0007 §2, ADR 0009 (levels 4 and 6), ADR 0010 §2–3, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N"), `docs/research/2026-12-04-m0-spikes.md` §5 (cited as "spike 5"), `docs/milestones.md` M2.
 
 Where this spec makes a choice the sources don't make, the user approved it on 2026-12-15; the bigger ones are listed in section 15.
@@ -230,7 +230,7 @@ Processing order: decode → YASB's comment stripping, with YASB's own regexes (
 | L5-008 | `qproperty-` / `-qproperty-` only for the adaptive-bar properties `railheight`, `islandradius`, `grouppadding`, `islands`, `edgeradius`, `borderwidth`, `bordercolor` | error | `l5-008-qproperty-other` |
 | L5-009 | Every `var(--x)` resolves from the pack's `:root` within 10 passes, except `--yasb-*` names from `yasb_colors.css` (research §6) when `system_colors: true`; the pack may not define `--yasb-*` itself | error | `l5-009-undefined-var`, `l5-009-defines-yasb-var` |
 | L5-010 | After substitution the text is tokenized again and every L5 check runs on the result, so a value spliced into a function name or URL (`--a: ur;` then `var(--a)l(x)`) is caught | error | `l5-010-var-splice` |
-| L5-011 | The canonical output contains no `//` and no `/*`, so YASB's comment stripping is a no-op on it | error | `l5-011-double-slash-in-string` |
+| L5-011 | The canonical output contains no `//` and no `/*`, so YASB's comment stripping is a no-op on it, and no `@import` or `:root { … }` that YASB's import or variable step would find in it (one formed inside a string, by a removed block, a variable or an escape; amended 2026-12-25) | error | `l5-011-double-slash-in-string` |
 | L5-012 | Token count and block nesting limits | error | `l5-012-deep-nesting` |
 
 ### 5.8 L6 Cost (spec 001 §6 L6, ADR 0006)

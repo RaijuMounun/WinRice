@@ -1,0 +1,2 @@
+:root { --yasb-accent: red; }
+.yasb-bar { color: var(--yasb-accent); }
