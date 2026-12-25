@@ -25,7 +25,7 @@ Project decisions, newest first. This is the full log: read the entries for the 
 
 ## 2026-12-25: Loosen L5 after the gallery run (spec 004 §5.7.1)
 
-- **Decided by the user:** accept the 15 gallery themes refused only for an undefined `var()`, a few `qproperty-` names, or `--yasb-*` names that are not system colours. A declaration with a leftover `var(` is removed (new L5-013, `remove`) rather than kept as text.
+- **Decided by the user:** accept the 15 gallery themes refused only for an undefined `var()`, a few `qproperty-` names, or both; and reserve only the 18 system colour names among `--yasb-*`. A declaration with a leftover `var(` is removed (new L5-013, `remove`) rather than kept as text.
 - **Why removal and not keep:** the output stays free of unchecked `var(` text (§7.3 guarantee 4). The cost: a shorthand or an overriding declaration may draw differently from YASB; the finding names the declaration.
 - **User's condition:** no working declaration may be removed. Guarded by a CI differential against YASB's own `CSSProcessor` and the gallery as a regression set.
 - **Reviewed** by an Opus spec reviewer. Its blocker (the 100-findings cap stopped the walk, so a `remove` flood could hide an `expression()`) is fixed: checks always run to the end of the file. It also found the var-in-selector gap, the unverified Qt claim, the build order and missing fixtures; all fixed.
