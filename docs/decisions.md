@@ -23,6 +23,14 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-25: Loosen L5 after the gallery run (spec 004 §5.7.1)
+
+- **Decided by the user:** accept the 15 gallery themes refused only for an undefined `var()`, a few `qproperty-` names, or `--yasb-*` names that are not system colours. A declaration with a leftover `var(` is removed (new L5-013, `remove`) rather than kept as text.
+- **Why removal and not keep:** the output stays free of unchecked `var(` text (§7.3 guarantee 4). The cost: a shorthand or an overriding declaration may draw differently from YASB; the finding names the declaration.
+- **User's condition:** no working declaration may be removed. Guarded by a CI differential against YASB's own `CSSProcessor` and the gallery as a regression set.
+- **Reviewed** by an Opus spec reviewer. Its blocker (the 100-findings cap stopped the walk, so a `remove` flood could hide an `expression()`) is fixed: checks always run to the end of the file. It also found the var-in-selector gap, the unverified Qt claim, the build order and missing fixtures; all fixed.
+- **Built in step 7** (needs the canonical output).
+
 ## 2026-12-25: M2 step 6, details decided while implementing L5
 Reversible details within spec 004 §5.7, decided in step 6; listed in the PR for the user to check. YASB 2.0.9's `css_processor.py` was read from the v2.0.9 tag.
 - **Encoding (spec 004 §7.2 required step, done):** YASB reads `styles.css`, every `@import`ed file and `config.yaml` with `open(…, encoding="utf-8")` and no `errors=` argument, so they are strict UTF-8; a BOM stays in the text as U+FEFF. The CSS output (step 7) may therefore contain non-ASCII characters. WinRice drops the BOM before reading.
