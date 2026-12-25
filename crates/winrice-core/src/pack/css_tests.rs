@@ -834,25 +834,80 @@ fn findings_are_capped() {
     assert_eq!(run(&")".repeat(1000)).len(), MAX_HITS);
 }
 
+/// Sized so a linear scan takes milliseconds and a quadratic one seconds,
+/// which fails here instead of timing out a mutant run.
 #[test]
 fn large_inputs_stay_fast() {
-    let mib = 1024 * 1024;
+    let n = 64 * 1024;
     for (name, css) in [
-        ("parens", ")".repeat(mib)),
-        ("dashes", format!(":root{{{}}}", "-".repeat(mib))),
+        ("parens", ")".repeat(n)),
+        ("dashes", format!(":root{{{}}}", "-".repeat(n))),
         (
             "open definitions",
-            format!(":root{{{}}}", "--a:".repeat(mib / 4)),
+            format!(":root{{{}}}", "--a:".repeat(n / 4)),
         ),
-        ("open roots", ":root{".repeat(mib / 6)),
-        ("open strings", "@import \"".repeat(mib / 9)),
-        ("open urls", "@import url(".repeat(mib / 12)),
+        ("open roots", ":root{".repeat(n / 6)),
+        ("open strings", "@import \"".repeat(n / 9)),
+        ("open urls", "@import url(".repeat(n / 12)),
+        (
+            "one paren",
+            format!("{}){}", "@import url(".repeat(n / 24), " ".repeat(n / 2)),
+        ),
     ] {
         let started = std::time::Instant::now();
         let _ = run(&css);
         let took = started.elapsed().as_secs_f64();
-        assert!(took < 3.0, "{name}: {took:.1} s");
+        assert!(took < 1.0, "{name}: {took:.2} s");
     }
+}
+
+/// Each scan asks with a growing start; a remembered answer saves the scan.
+#[test]
+fn a_remembered_answer_is_reused_only_while_it_holds() {
+    let calls = std::cell::Cell::new(0);
+    let hit = |i: usize| {
+        calls.set(calls.get() + 1);
+        i % 10 == 9
+    };
+    let mut next = Next::default();
+    assert_eq!(next.find(0, 100, hit), Some(9));
+    assert_eq!(calls.get(), 10);
+    assert_eq!(next.find(5, 100, hit), Some(9));
+    assert_eq!(next.find(9, 100, hit), Some(9));
+    assert_eq!(calls.get(), 10);
+    assert_eq!(next.find(10, 100, hit), Some(19));
+    assert_eq!(calls.get(), 20);
+    // Asking further back scans again.
+    assert_eq!(next.find(3, 100, hit), Some(9));
+    assert_eq!(calls.get(), 27);
+    let mut none = Next::default();
+    assert_eq!(none.find(2, 50, |_| false), None);
+    assert_eq!(none.find(4, 50, |_| panic!("scanned again")), None);
+    assert_eq!(none.find(1, 3, |i| i == 2), Some(2));
+}
+
+/// Mutants the first run kept alive.
+#[test]
+fn details_the_first_mutant_run_found() {
+    assert_eq!(MAX_EXPANDED, 4_194_304);
+    // An import right after another one.
+    assert_eq!(
+        paths("@import \"a\";@import \"b\";"),
+        [(0, 12, "a".to_owned()), (12, 24, "b".to_owned())]
+    );
+    // A `)` without `;` doesn't stop the next one.
+    assert_eq!(
+        paths("@import url(a) x; @import url(b);"),
+        [(18, 33, "b".to_owned())]
+    );
+    // A non-ASCII name after other text in the block.
+    let e = roots(&Text::source(":root{ x --é: 1;}")).expect_err("non-ASCII");
+    assert_eq!(e.at, 9);
+    // A block opened by a variable is spliced.
+    assert_eq!(
+        run(":root{--o:{;} a var(--o)"),
+        ["L5-010@1:17 check=L5-005 problem=unclosed"]
+    );
 }
 
 /// Review finding 5: a string or URL cut off by the end of the file.

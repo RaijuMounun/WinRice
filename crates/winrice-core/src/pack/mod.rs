@@ -463,6 +463,61 @@ mod tests {
         );
     }
 
+    /// L5 reads `styles.css` up to its size limit (L1-007 covers the rest) and
+    /// takes `system_colors` from the config.
+    #[test]
+    fn l5_runs_up_to_the_size_limit_with_the_config_s_colours() {
+        use crate::pack::tree::{Entry, EntryKind};
+        let m = manifest();
+        let rules = |css: Vec<u8>, root: yaml::Node| {
+            let t = PackTree {
+                entries: vec![Entry {
+                    path: "components/bar/styles.css".into(),
+                    kind: EntryKind::File,
+                    bytes: css,
+                }],
+            };
+            let pack = paths::Pack {
+                tree: &t,
+                manifest: &m,
+                me: &m.components[0],
+            };
+            let mut out = report::Builder::default();
+            style_layer(&pack, &root, &mut out);
+            out.findings
+                .iter()
+                .map(|f| (f.rule, f.file.clone(), f.line))
+                .collect::<Vec<_>>()
+        };
+        let sized = |len: usize| {
+            let mut css = b"@media x {}".to_vec();
+            css.resize(len, b' ');
+            css
+        };
+        let config = |s: &str| yaml::read(s.as_bytes()).expect("yaml");
+        let media = vec![("L5-004", Some("styles.css".to_owned()), Some(1))];
+        assert_eq!(rules(sized(files::MAX_STYLES), config("bars: {}\n")), media);
+        assert!(rules(sized(files::MAX_STYLES + 1), config("bars: {}\n")).is_empty());
+        let import = b"@import \"yasb_colors.css\";".to_vec();
+        assert!(rules(import.clone(), config("system_colors: true\n")).is_empty());
+        assert_eq!(
+            rules(import.clone(), config("system_colors: false\n"))[0].0,
+            "L5-003"
+        );
+        assert_eq!(
+            rules(
+                import,
+                yaml::Node {
+                    value: yaml::Value::Bool(true),
+                    line: 1,
+                    column: 1,
+                },
+            )[0]
+            .0,
+            "L5-003"
+        );
+    }
+
     /// A small schema in place of YASB's, to reach L3-005 (spec 004 §5.5).
     fn small(update_check: &str) -> schema::Schema {
         let src = r#"{"type": "object", "properties": {

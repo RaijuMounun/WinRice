@@ -399,7 +399,7 @@ fn import_matches(s: &str) -> Vec<Import> {
     let mut scan = Scan {
         s,
         paren: Next::default(),
-        after_paren: None,
+        solid: Next::default(),
         newline: Next::default(),
         quotes: [Next::default(), Next::default()],
     };
@@ -419,8 +419,8 @@ fn import_matches(s: &str) -> Vec<Import> {
 struct Scan<'a> {
     s: &'a str,
     paren: Next,
-    /// The last `)` looked at and where its `\s*;` ends.
-    after_paren: Option<(usize, Option<usize>)>,
+    /// The first character after a `)` that isn't `\s`.
+    solid: Next,
     newline: Next,
     /// Quotes (`"`, `'`) followed by `\s*;`.
     quotes: [Next; 2],
@@ -471,24 +471,18 @@ impl Scan<'_> {
         let c0 = p + 4;
         let b = s.as_bytes();
         let k = self.paren.find(c0, b.len(), |i| b[i] == b')')?;
-        let quoted = matches!(b[c0], b'"' | b'\'') && k >= c0 + 3 && b[k - 1] == b[c0];
-        let path = if quoted {
-            &s[c0 + 1..k - 1]
-        } else if k > c0 {
-            &s[c0..k]
-        } else {
+        // YASB's `(["\']?)…\1` reads `"x"` as `x` or as `"x"`; the
+        // quotes are trimmed off either way, so one reading is enough.
+        if k == c0 {
             return None;
-        };
-        let after = k + 1;
-        let end = match self.after_paren {
-            Some((a, end)) if a == after => end,
-            _ => {
-                let end = semicolon_end(s, after);
-                self.after_paren = Some((after, end));
-                end
-            }
-        };
-        end.map(|e| (path, e))
+        }
+        let after = &s[k..];
+        let rest = after.strip_prefix(')')?;
+        let at = s.len() - rest.len();
+        let semi = self.solid.find(at, b.len(), |i| {
+            s.is_char_boundary(i) && !s[i..].starts_with(py_space)
+        })?;
+        s[semi..].starts_with(';').then(|| (&s[c0..k], semi + 1))
     }
 
     /// `(["\'])(.+?)\3\s*;` at `p`: the first matching quote followed by
@@ -610,8 +604,8 @@ fn roots(t: &Text) -> Result<(Text, Vec<Def>), Stop> {
     let mut out = Text::empty(t.end);
     let mut defs = Vec::new();
     let mut from = 0;
-    for (k, open, close) in root_blocks(s) {
-        definitions(t, open + 1..close, &mut defs)?;
+    for (k, body, close) in root_blocks(s) {
+        definitions(t, body..close, &mut defs)?;
         out.copy(t, from..k);
         from = close + 1;
     }
@@ -620,7 +614,7 @@ fn roots(t: &Text) -> Result<(Text, Vec<Def>), Stop> {
 }
 
 /// YASB's `:root\s*{([^}]*)}` matches, left to right without overlap: where
-/// each starts, its `{` and its `}`.
+/// each starts, where its body starts and its `}`.
 fn root_blocks(s: &str) -> Vec<(usize, usize, usize)> {
     let b = s.as_bytes();
     let mut brace = Next::default();
@@ -629,20 +623,23 @@ fn root_blocks(s: &str) -> Vec<(usize, usize, usize)> {
         if out.last().is_some_and(|m| k <= m.2) {
             continue;
         }
-        let Some(open) = root_open(s, k) else {
+        let Some(body) = root_body(s, k) else {
             continue;
         };
-        if let Some(close) = brace.find(open + 1, b.len(), |i| b[i] == b'}') {
-            out.push((k, open, close));
+        if let Some(close) = brace.find(body, b.len(), |i| b[i] == b'}') {
+            out.push((k, body, close));
         }
     }
     out
 }
 
-/// The `{` of `:root\s*{` at `k`.
-fn root_open(s: &str, k: usize) -> Option<usize> {
-    let open = k + 5 + spaces(&s[k + 5..]);
-    s[open..].starts_with('{').then_some(open)
+/// Where the body of `:root\s*{` at `k` starts.
+fn root_body(s: &str, k: usize) -> Option<usize> {
+    let rest = s[k..]
+        .strip_prefix(":root")?
+        .trim_start_matches(py_space)
+        .strip_prefix('{')?;
+    Some(s.len() - rest.len())
 }
 
 /// ASCII `[\w-]`; a non-ASCII character is `None` (Python's `\w` might take
@@ -701,8 +698,8 @@ fn definitions(t: &Text, r: Range<usize>, defs: &mut Vec<Def>) -> Result<(), Sto
     Ok(())
 }
 
-/// The definition at `i` (name, value, end), or where its name ends when
-/// there is none.
+/// The definition at `i` (name, value, its `;`), or where its name ends
+/// when there is none.
 type Read<'c> = Result<(&'c str, String, usize), usize>;
 
 fn definition<'c>(c: &'c str, i: usize, semis: &mut Next) -> Result<Read<'c>, ()> {
@@ -715,19 +712,18 @@ fn definition<'c>(c: &'c str, i: usize, semis: &mut Next) -> Result<Read<'c>, ()
     if !c[colon..].starts_with(':') {
         return Ok(Err(name_end));
     }
-    let gap = spaces(&c[colon + 1..]);
-    let v0 = colon + 1 + gap;
+    // `\s*([^;]+);`: `[^;]+` needs a character (`\s*` gives one back),
+    // and the value is what lies between, stripped.
+    let v0 = colon + 1;
     let b = c.as_bytes();
     let Some(semi) = semis.find(v0, b.len(), |p| b[p] == b';') else {
         return Ok(Err(name_end));
     };
-    // `[^;]+` needs a character: with none after the gap, `\s*` gives one
-    // back.
-    if semi == v0 && gap == 0 {
+    if semi == v0 {
         return Ok(Err(name_end));
     }
     let value = c[v0..semi].trim_matches(py_space).to_owned();
-    Ok(Ok((&c[i..name_end], value, semi + 1)))
+    Ok(Ok((&c[i..name_end], value, semi)))
 }
 
 /// A `var\((--[\w-]+)\)` match: its range and the name's range.
@@ -1013,7 +1009,7 @@ impl Walk<'_, '_> {
         }
         if value
             .match_indices(":root")
-            .any(|(k, _)| root_open(value, k).is_some())
+            .any(|(k, _)| root_body(value, k).is_some())
         {
             self.hit("L5-011", start, end, problem("root"));
         }
