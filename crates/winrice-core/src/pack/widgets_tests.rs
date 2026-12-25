@@ -587,5 +587,6 @@ fn secrets_may_keep_yasb_s_default() {
     );
     assert_eq!(hits("yasb.github.GithubWidget", "token: \"0\""), 1);
     assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \"00\""), 1);
+    assert_eq!(hits("yasb.weather.WeatherWidget", "token: \"0\""), 1);
     assert_eq!(hits("yasb.weather.WeatherWidget", "api_key: \" \""), 1);
 }
