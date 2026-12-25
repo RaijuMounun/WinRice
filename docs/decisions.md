@@ -35,10 +35,10 @@ Reversible details within spec 004 §5.7, decided in step 6; listed in the PR fo
 - **PR 16 review (Sonnet, 5 findings, all fixed with a failing test first):**
   - `var()` growth is checked while a value is built, so a small file can't build gigabytes first.
   - The file is read with universal newlines as YASB reads it: a lone CR ends a `//` comment.
-  - An `@import` or `:root { … }` that forms only after the steps (in a string, through a removed block, a variable or an escape) is L5-011 `import` / `root`, since YASB would act on it in WinRice's output. Spec 004's L5-011 row is amended to say so (waits for the user).
+  - An `@import` or `:root { … }` that forms only after the steps (in a string, through a removed block, a variable or an escape) is L5-011 `import` / `root`, since YASB would act on it in WinRice's output. Spec 004's L5-011 row is amended to say so; the user approved it on 2026-12-25.
   - Scans remember their last answer, so no input within the limits is quadratic. Findings stop at 100 per file.
   - A string or URL cut off by the end of the file is L5-005 `unterminated` (`cssparser` returns it as a whole token).
-- **Not checked yet:** the 73 gallery stylesheets were not run through L5 (not on this machine; downloading them again needs the user's go-ahead).
+- **Gallery (2026-12-25):** all 73 themes run through L5 (`docs/research/2026-12-25-gallery-l5.md`): 48 clean, 5 refused at L2-013, 20 with L5 findings, none from a parser bug. The user chose to merge L5 strict as specified and loosen it in a separate step (spec amendment): drop undefined `var()` declarations with a warning, allow the `qproperty-` names the gallery uses, reserve only the 18 system colour names.
 
 ## 2026-12-25: L4-023 and L4-032 amended (user left it to me)
 The user said to pick; spec 004 §5.6 amended.
