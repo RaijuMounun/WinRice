@@ -1,0 +1,771 @@
+use super::*;
+use crate::pack::tree::{Entry, EntryKind, PackTree};
+
+fn tree() -> PackTree {
+    PackTree {
+        entries: [
+            "components/bar/assets/icon.png",
+            "components/bar/assets/Big.PNG",
+            "components/bar/assets/sub/a.gif",
+            "components/bar/other/x.png",
+        ]
+        .into_iter()
+        .map(|p| Entry {
+            path: p.to_owned(),
+            kind: EntryKind::File,
+            bytes: Vec::new(),
+        })
+        .collect(),
+    }
+}
+
+fn with<T>(f: impl FnOnce(&Pack<'_>) -> T) -> T {
+    let m = crate::pack::tests::manifest();
+    let t = tree();
+    let pack = Pack {
+        tree: &t,
+        manifest: &m,
+        me: &m.components[0],
+    };
+    f(&pack)
+}
+
+/// `rule@line:column args` for each hit.
+fn hits_of(bytes: &[u8], colors: bool) -> Vec<String> {
+    with(|p| {
+        check(bytes, colors, p)
+            .into_iter()
+            .map(|h| {
+                let args: Vec<String> = h.args.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                format!("{}@{}:{} {}", h.rule, h.line, h.column, args.join(" "))
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    })
+}
+
+fn run(css: &str) -> Vec<String> {
+    hits_of(css.as_bytes(), false)
+}
+
+fn run_colors(css: &str) -> Vec<String> {
+    hits_of(css.as_bytes(), true)
+}
+
+fn stripped(s: &str) -> String {
+    strip_comments(&Text::source(s)).s
+}
+
+// --- YASB's preprocessing ----------------------------------------------
+
+#[test]
+fn comments_are_stripped_like_yasb() {
+    assert_eq!(stripped("a/*x*/b"), "ab");
+    assert_eq!(stripped("a/*x\ny*/b"), "ab");
+    assert_eq!(stripped("a/*/b*/c"), "ac");
+    assert_eq!(stripped("a/*/b"), "a/*/b");
+    assert_eq!(stripped("a/* open"), "a/* open");
+    assert_eq!(stripped("a/*1*/b/* open"), "ab/* open");
+    assert_eq!(stripped("a//x\nb"), "a\nb");
+    assert_eq!(stripped("a// x"), "a");
+    assert_eq!(stripped("a//x\r\nb"), "a\nb");
+    assert_eq!(stripped("a/* // */b"), "ab");
+    // The block regex runs first, over the whole text.
+    assert_eq!(stripped("a// /*\n*/b"), "a");
+    assert_eq!(stripped("x//*y*/z\nw"), "x/z\nw");
+    assert_eq!(stripped("a//1\nb//2\nc"), "a\nb\nc");
+    assert_eq!(stripped("a////b\nc"), "a\nc");
+    assert_eq!(stripped("/*1*/a/*2*/b"), "ab");
+    // Removing a block can join two slashes; the line regex sees them.
+    assert_eq!(stripped("a//*x*/b\nc"), "a/b\nc");
+    assert_eq!(stripped("a//**//b\nc"), "a\nc");
+}
+
+#[test]
+fn stripping_keeps_each_byte_s_place() {
+    let t = strip_comments(&Text::source("ab/*c*/d//e\nf"));
+    assert_eq!(t.s, "abd\nf");
+    assert_eq!(t.at, [0, 1, 7, 11, 12]);
+    assert!(t.from.iter().all(|&o| o == Origin::Source));
+    assert_eq!(t.offset(5), 13);
+    assert_eq!(Text::empty(9).offset(0), 9);
+}
+
+#[test]
+fn whitespace_is_python_s() {
+    for c in [
+        '\t', '\n', '\u{B}', '\u{C}', '\r', '\u{1C}', '\u{1F}', ' ', '\u{85}', '\u{A0}',
+        '\u{1680}', '\u{2000}', '\u{200A}', '\u{2028}', '\u{2029}', '\u{202F}', '\u{205F}',
+        '\u{3000}',
+    ] {
+        assert!(py_space(c), "{:?}", c);
+    }
+    for c in [
+        '\u{8}', '\u{E}', '\u{1B}', '!', '\u{84}', '\u{86}', '\u{9F}', '\u{A1}', '\u{167F}',
+        '\u{1681}', '\u{1FFF}', '\u{200B}', '\u{2027}', '\u{202A}', '\u{202E}', '\u{2030}',
+        '\u{205E}', '\u{2060}', '\u{2FFF}', '\u{3001}', 'a',
+    ] {
+        assert!(!py_space(c), "{:?}", c);
+    }
+    assert_eq!(spaces("  \u{3000}x "), 5);
+    assert_eq!(spaces("x "), 0);
+}
+
+fn paths(s: &str) -> Vec<(usize, usize, String)> {
+    import_matches(s)
+        .into_iter()
+        .map(|m| (m.start, m.end, m.path))
+        .collect()
+}
+
+fn one(s: &str) -> Option<String> {
+    let mut v = paths(s);
+    assert!(v.len() <= 1, "{v:?}");
+    v.pop().map(|(_, _, p)| p)
+}
+
+#[test]
+fn imports_are_found_like_yasb() {
+    assert_eq!(paths("@import \"a.css\";"), [(0, 16, "a.css".to_owned())]);
+    assert_eq!(one("@IMPORT 'a.css' ;").as_deref(), Some("a.css"));
+    assert_eq!(one("@ımport \"a\";").as_deref(), Some("a"));
+    assert_eq!(one("@İmport \"a\";").as_deref(), Some("a"));
+    assert_eq!(one("@jmport \"a\";"), None);
+    assert_eq!(one("@impor \"a\";"), None);
+    assert_eq!(one("@import\"a\";"), None);
+    assert_eq!(one("@import\u{3000}\"a\";").as_deref(), Some("a"));
+    assert_eq!(one("@import"), None);
+    assert_eq!(one("@import url(a.css);").as_deref(), Some("a.css"));
+    assert_eq!(one("@import URL(\"a.css\");").as_deref(), Some("a.css"));
+    assert_eq!(one("@import url('a.css') ;").as_deref(), Some("a.css"));
+    assert_eq!(one("@import url(\"a.css);").as_deref(), Some("a.css"));
+    assert_eq!(one("@import url(\"\");").as_deref(), Some(""));
+    assert_eq!(one("@import url(\"x\");").as_deref(), Some("x"));
+    assert_eq!(one("@import url(\"x');").as_deref(), Some("x"));
+    assert_eq!(one("@import url();"), None);
+    assert_eq!(one("@import url(a"), None);
+    assert_eq!(one("@import ur(a);"), None);
+    assert_eq!(one("@import url(a.css) x;"), None);
+    assert_eq!(one("@import \"a\" \"b\";").as_deref(), Some("a\" \"b"));
+    assert_eq!(one("@import \"a\n\";"), None);
+    assert_eq!(one("@import \"a\"\n;").as_deref(), Some("a"));
+    assert_eq!(one("@import 'a\";"), None);
+    assert_eq!(one("@import \"\";"), None);
+    assert_eq!(one("@import \"a\""), None);
+    assert_eq!(one("@import a;"), None);
+    assert_eq!(
+        paths("x @import \"a\"; @import \"b\";"),
+        [(2, 14, "a".to_owned()), (15, 27, "b".to_owned())]
+    );
+    assert_eq!(paths("@@import \"a\";"), [(1, 13, "a".to_owned())]);
+    // An `@` inside a match doesn't start another.
+    assert_eq!(
+        paths("@import \"@import 'b';\";"),
+        [(0, 23, "@import 'b';".to_owned())]
+    );
+}
+
+#[test]
+fn top_level_at_keywords_only() {
+    assert_eq!(
+        top_at_keywords("@a{@b} @c").into_iter().collect::<Vec<_>>(),
+        [0, 7]
+    );
+}
+
+#[test]
+fn the_colours_stand_in_has_yasb_s_shape() {
+    let f = colors_file();
+    assert!(f.starts_with(
+        "/* This file is automatically generated by YASB */\n\
+         /* Please import this file in your styles.css */\n:root {\n"
+    ));
+    assert!(f.contains(
+        "    --yasb-accent: var(--yasb-accent);\n    --yasb-accent-rgb: var(--yasb-accent-rgb);\n"
+    ));
+    assert!(f.ends_with("    --yasb-foreground-rgb: var(--yasb-foreground-rgb);\n}\n"));
+    assert_eq!(f.lines().count(), 22);
+    assert!(is_color("--yasb-accent"));
+    assert!(is_color("--yasb-foreground-rgb"));
+    assert!(is_color("--yasb-accent-dark3"));
+    assert!(!is_color("--yasb-accent-rgb-rgb"));
+    assert!(!is_color("--yasb-x"));
+    assert!(!is_color("--yasb-accent-dark4"));
+}
+
+fn imported(css: &str, colors: bool) -> (Text, Vec<String>) {
+    let t = strip_comments(&Text::source(css));
+    let mut hits = Vec::new();
+    let out = imports(&t, colors, css, &mut hits);
+    let hits = hits
+        .into_iter()
+        .map(|h| format!("{}@{}:{} {}", h.rule, h.line, h.column, h.args[0].1))
+        .collect();
+    (out, hits)
+}
+
+#[test]
+fn the_colours_import_is_inlined_once() {
+    let (t, hits) = imported(
+        "a{}\n@import \"yasb_colors.css\";\n@import url(yasb_colors.css);b{}",
+        true,
+    );
+    assert!(hits.is_empty(), "{hits:?}");
+    let f = colors_file();
+    assert_eq!(t.s, format!("a{{}}\n{f}\nb{{}}"));
+    let i = t.s.find(":root").unwrap_or(0);
+    assert_eq!(t.from[i], Origin::Import);
+    assert_eq!(t.at[i], 4);
+    assert_eq!(t.from[0], Origin::Source);
+}
+
+#[test]
+fn other_imports_are_refused_and_dropped() {
+    let (t, hits) = imported("@import \"x.css\";a{}", true);
+    assert_eq!(hits, ["L5-002@1:1 file"]);
+    assert_eq!(t.s, "a{}");
+    let (t, hits) = imported("a{ @import \"yasb_colors.css\"; }", true);
+    assert_eq!(hits, ["L5-002@1:4 hidden"]);
+    assert_eq!(t.s, "a{  }");
+    let (_, hits) = imported("a{content:\"@import 'yasb_colors.css';\"}", true);
+    assert_eq!(hits, ["L5-002@1:12 hidden"]);
+    let (_, hits) = imported("a{ @import \"x.css\"; }", true);
+    assert_eq!(hits, ["L5-002@1:4 file"]);
+    let (t, hits) = imported("@import \"yasb_colors.css\";a{}", false);
+    assert_eq!(hits, ["L5-003@1:1 no_system_colors"]);
+    assert_eq!(t.s, "a{}");
+}
+
+fn defs_of(css: &str) -> Vec<(String, String)> {
+    let (_, defs) = roots(&Text::source(css)).expect("roots");
+    defs.into_iter().map(|d| (d.name, d.value)).collect()
+}
+
+fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn root_blocks_are_read_and_removed_like_yasb() {
+    let (t, defs) = roots(&Text::source("x:root { --a: 1; --b : 2 ;}y")).expect("roots");
+    assert_eq!(t.s, "xy");
+    assert_eq!(t.at, [0, 27]);
+    assert_eq!(
+        defs,
+        [
+            Def {
+                name: "--a".into(),
+                value: "1".into(),
+                from: Origin::Source,
+                at: 9
+            },
+            Def {
+                name: "--b".into(),
+                value: "2".into(),
+                from: Origin::Source,
+                at: 17
+            },
+        ]
+    );
+    assert_eq!(defs_of(":root{--a:;}"), []);
+    assert_eq!(defs_of(":root{--a: ;}"), pairs(&[("--a", "")]));
+    assert_eq!(defs_of(":root{--a:x}"), []);
+    assert_eq!(defs_of(":root{---a: 1;}"), pairs(&[("---a", "1")]));
+    assert_eq!(defs_of(":root{--a-b_C9: 1;}"), pairs(&[("--a-b_C9", "1")]));
+    assert_eq!(defs_of(":root{--: 1;}"), []);
+    assert_eq!(defs_of(":root{--a 1;}"), []);
+    assert_eq!(defs_of(":root{--a\u{A0}: 1;}"), pairs(&[("--a", "1")]));
+    assert_eq!(
+        defs_of(":root{--a:\u{3000}x y\u{3000};}"),
+        pairs(&[("--a", "x y")])
+    );
+    assert_eq!(
+        defs_of(":root{ x --a: 1; --b: var(--a);}"),
+        pairs(&[("--a", "1"), ("--b", "var(--a)")])
+    );
+    // A value runs to the first `;`, past what looks like another name.
+    assert_eq!(
+        defs_of(":root{--a: b --c: d;}"),
+        pairs(&[("--a", "b --c: d")])
+    );
+    assert_eq!(defs_of(":root\n  {--a: 1;}"), pairs(&[("--a", "1")]));
+    assert_eq!(
+        defs_of(".x:root{--a: 1;} :root{--b: 2;}"),
+        pairs(&[("--a", "1"), ("--b", "2")])
+    );
+    for unchanged in [
+        ":root --x {}",
+        ":rootx{--a:1;}",
+        "a :root {--a: 1;",
+        ":root",
+    ] {
+        let (t, defs) = roots(&Text::source(unchanged)).expect("roots");
+        assert_eq!((t.s.as_str(), defs.len()), (unchanged, 0));
+    }
+}
+
+#[test]
+fn a_name_python_might_read_differently_is_refused() {
+    let e = roots(&Text::source("a{} :root{--é: 1;}")).expect_err("non-ASCII");
+    assert_eq!((e.rule, e.at), ("L5-009", 10));
+    assert_eq!(e.args, problem("non_ascii_name"));
+    assert!(roots(&Text::source(":root{--aé: 1;}")).is_err());
+}
+
+#[test]
+fn var_references_are_found_like_yasb() {
+    assert_eq!(var_matches("var(--a)"), Ok(vec![(0..8, 4..7)]));
+    assert_eq!(var_matches("xvar(--a-b)"), Ok(vec![(1..11, 5..10)]));
+    assert_eq!(var_matches("var(--a)var(--b)").map(|v| v.len()), Ok(2));
+    for none in [
+        "var(--a )",
+        "var(--)",
+        "var(-a)",
+        "var(--a",
+        "VAR(--a)",
+        "var(--a\u{A0})",
+    ] {
+        assert_eq!(var_matches(none), Ok(vec![]), "{none}");
+    }
+    assert_eq!(var_matches("x var(--é)"), Err(2));
+    assert_eq!(var_matches("var(--aé)"), Err(0));
+}
+
+fn def(name: &str, value: &str) -> Def {
+    Def {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        from: Origin::Source,
+        at: 7,
+    }
+}
+
+#[test]
+fn variables_resolve_with_yasb_s_passes() {
+    let v = resolve(vec![
+        def("--a", "1"),
+        def("--b", "var(--a) var(--a)"),
+        def("--c", "x var(--b) var(--d)"),
+    ])
+    .expect("resolve");
+    assert_eq!(v["--c"], "x 1 1 var(--d)");
+    // Reverse order needs more passes; a later definition keeps its place.
+    let v = resolve(vec![
+        def("--c", "var(--b)"),
+        def("--b", "var(--a)"),
+        def("--a", "0"),
+        def("--b", "var(--a)!"),
+    ])
+    .expect("resolve");
+    assert_eq!((v["--b"].as_str(), v["--c"].as_str()), ("0!", "0!"));
+    let v = resolve(vec![def("--a", "var(--a)"), def("--b", "var(--a)")]).expect("resolve");
+    assert_eq!(v["--b"], "var(--a)");
+}
+
+/// A chain in reverse order resolves twice as deep each pass, so after 10
+/// passes `--v1023` is resolved and `--v1024` still names `--v0`.
+#[test]
+fn the_tenth_pass_is_the_last() {
+    let mut defs: Vec<Def> = (1..=1024)
+        .rev()
+        .map(|i| def(&format!("--v{i}"), &format!("var(--v{})", i - 1)))
+        .collect();
+    defs.push(def("--v0", "x"));
+    let v = resolve(defs).expect("resolve");
+    assert_eq!(v["--v1023"], "x");
+    assert_eq!(v["--v1024"], "var(--v0)");
+}
+
+#[test]
+fn growth_stops_at_the_limit() {
+    let half = MAX_EXPANDED / 2;
+    let v =
+        resolve(vec![def("--a", &"x".repeat(half)), def("--b", "var(--a)")]).expect("at the limit");
+    assert_eq!(v["--b"].len(), half);
+    let e = resolve(vec![
+        def("--a", &"x".repeat(half + 1)),
+        def("--b", "var(--a)"),
+    ])
+    .expect_err("past it");
+    assert_eq!((e.rule, e.at, e.args), ("L5-012", 7, problem("expansion")));
+    let e = resolve(vec![def("--a", "v var(--é)")]).expect_err("non-ASCII");
+    assert_eq!((e.rule, e.at), ("L5-009", 7));
+}
+
+fn vars(v: &[(&str, &str)]) -> HashMap<String, String> {
+    v.iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn substitution_marks_what_it_inserts() {
+    let t = substitute(
+        &Text::source("a var(--x) var(--y) b"),
+        &vars(&[("--x", "12")]),
+    )
+    .expect("sub");
+    assert_eq!(t.s, "a 12 var(--y) b");
+    assert_eq!(&t.at[..5], [0, 1, 2, 2, 10]);
+    assert_eq!(
+        &t.from[..5],
+        [
+            Origin::Source,
+            Origin::Source,
+            Origin::Var,
+            Origin::Var,
+            Origin::Source
+        ]
+    );
+    let quarter = "x".repeat(MAX_EXPANDED / 4);
+    let four = "var(--q)".repeat(4);
+    let ok = substitute(&Text::source(&four), &vars(&[("--q", &quarter)])).expect("at the limit");
+    assert_eq!(ok.s.len(), MAX_EXPANDED);
+    let e = substitute(
+        &Text::source(&"var(--q)".repeat(5)),
+        &vars(&[("--q", &quarter)]),
+    )
+    .expect_err("past it");
+    assert_eq!((e.rule, e.at), ("L5-012", 4 * 8));
+    let last = "x".repeat(MAX_EXPANDED - 1);
+    let e = substitute(&Text::source("var(--l)xx"), &vars(&[("--l", &last)])).expect_err("tail");
+    assert_eq!((e.rule, e.at), ("L5-012", 10));
+    let e = substitute(&Text::source("a\nvar(--é)"), &vars(&[])).expect_err("non-ASCII");
+    assert_eq!((e.rule, e.at), ("L5-009", 2));
+}
+
+// --- The file as a whole -----------------------------------------------
+
+#[test]
+fn encoding_problems_stop_the_layer() {
+    assert_eq!(hits_of(b"a{}\n\xFF{}", false), ["L5-001@2:1 reason=utf8"]);
+    assert_eq!(
+        hits_of("é{}\nab\0".as_bytes(), false),
+        ["L5-001@2:3 reason=nul"]
+    );
+    assert!(hits_of(b"\xEF\xBB\xBF.a{}", false).is_empty());
+    // The BOM isn't counted as a column.
+    assert_eq!(
+        hits_of(b"\xEF\xBB\xBFa{b:calc(1)}", false),
+        ["L5-007@1:5 function=calc"]
+    );
+}
+
+#[test]
+fn positions_follow_the_file_through_the_steps() {
+    assert_eq!(
+        run("/* one\ntwo */ a{b:calc(1)}"),
+        ["L5-007@2:12 function=calc"]
+    );
+    assert_eq!(
+        run(":root{--x: 1;}\nab{c:var(--x) calc(1)}"),
+        ["L5-007@2:15 function=calc"]
+    );
+    assert_eq!(
+        hit_at("ab\néx", 5, "R", Vec::new()),
+        Hit {
+            rule: "R",
+            line: 2,
+            column: 2,
+            args: Vec::new()
+        }
+    );
+    assert_eq!(hit_at("é", 1, "R", Vec::new()).column, 1);
+    assert_eq!(hit_at("ab", 9, "R", Vec::new()).column, 3);
+}
+
+#[test]
+fn a_gallery_like_sheet_passes() {
+    let css = "@import \"yasb_colors.css\";\n\
+        :root { --bg: #1e1e2e; --accent: var(--yasb-accent); }\n\
+        .yasb-bar { background: qlineargradient(x1:0, y1:0, stop:0 var(--bg), stop:1 rgba(var(--yasb-accent-rgb), 0.5)); }\n\
+        .yasb-bar { border-color: var(--accent); -qproperty-railheight: 4; qproperty-Islands: 1; }\n\
+        .a { image: url(\"assets/icon.png\"); border-image: url( assets/Big.PNG ); b: url(assets/sub/a.gif); }\n\
+        .label:hover { transition: color 200ms CUBIC-BEZIER(0, 0, 1, 1); font-size: 1/2; c: 1/ /2; }\n\
+        [x] { a: (1) }";
+    assert_eq!(run_colors(css), Vec::<String>::new());
+}
+
+#[test]
+fn import_rules() {
+    assert_eq!(
+        run_colors("@import \"x.css\";"),
+        ["L5-002@1:1 problem=file path=x.css"]
+    );
+    assert_eq!(run_colors("@import x;"), ["L5-002@1:1 problem=shape"]);
+    assert_eq!(
+        run_colors("@im\\70ort \"yasb_colors.css\";"),
+        ["L5-002@1:1 problem=shape"]
+    );
+    assert_eq!(
+        run("@import \"yasb_colors.css\";"),
+        ["L5-003@1:1 problem=no_system_colors path=yasb_colors.css"]
+    );
+    assert_eq!(
+        run_colors("a{ @import \"yasb_colors.css\"; }"),
+        ["L5-002@1:4 problem=hidden path=yasb_colors.css"]
+    );
+}
+
+#[test]
+fn at_rules_and_broken_tokens() {
+    assert_eq!(run("@media x { a{} }"), ["L5-004@1:1 at_rule=media"]);
+    assert_eq!(run("a{ @x; }"), ["L5-004@1:4 at_rule=x"]);
+    assert_eq!(run("a{b:\"x\n}"), ["L5-005@1:5 problem=bad_token"]);
+    assert_eq!(run("a{b:url(x y)}"), ["L5-005@1:5 problem=bad_token"]);
+    assert_eq!(run("a{} )"), ["L5-005@1:5 problem=unbalanced"]);
+    assert_eq!(run("a{ ] }"), ["L5-005@1:4 problem=unbalanced"]);
+    assert_eq!(run("a{ (}) }"), ["L5-005@1:5 problem=unbalanced"]);
+    assert_eq!(run("} a{}"), ["L5-005@1:1 problem=unbalanced"]);
+    assert_eq!(run("a {"), ["L5-005@1:3 problem=unclosed"]);
+    assert_eq!(
+        run("a{b:rgb(1"),
+        ["L5-005@1:5 problem=unclosed", "L5-005@1:2 problem=unclosed"]
+    );
+    assert_eq!(
+        run("a{b:[1}"),
+        [
+            "L5-005@1:7 problem=unbalanced",
+            "L5-005@1:5 problem=unclosed",
+            "L5-005@1:2 problem=unclosed"
+        ]
+    );
+    assert_eq!(run("a{} /* open"), ["L5-011@1:5 problem=comment"]);
+}
+
+#[test]
+fn urls() {
+    assert_eq!(run("a{b:url(assets/icon.png)}"), Vec::<String>::new());
+    assert_eq!(
+        run("a{b:url(other/x.png)}"),
+        ["L5-006@1:5 problem=outside url=other/x.png"]
+    );
+    assert_eq!(
+        run("a{b:url(\"assets/none.png\")}"),
+        ["L5-006@1:5 problem=missing url=assets/none.png"]
+    );
+    assert_eq!(run("a{b:url(\"a\" \"b\")}"), ["L5-006@1:5 problem=shape"]);
+    assert_eq!(run("a{b:url()}"), ["L5-006@1:5 problem=bad_path url="]);
+    assert_eq!(
+        run("a{b:u\\72l(file:a.png)}"),
+        ["L5-006@1:5 problem=not_relative url=file:a.png"]
+    );
+}
+
+fn url_says(v: &str) -> Option<&'static str> {
+    with(|p| url_problem(v, p))
+}
+
+#[test]
+fn url_paths() {
+    for v in [
+        "http:x",
+        "C:/x.png",
+        "/x.png",
+        "\\\\srv\\x.png",
+        "\\x.png",
+        "data:image/png",
+    ] {
+        assert_eq!(url_says(v), Some("not_relative"), "{v}");
+    }
+    for v in [
+        "assets/../x.png",
+        "assets//x.png",
+        "./assets/x.png",
+        "assets/./x.png",
+        "assets/",
+        "assets/x%20.png",
+        "assets/$x.png",
+        "assets/a#b.png",
+        "assets/a~.png",
+        "assets/a\\b.png",
+        "assets/a*.png",
+        "assets/a?.png",
+        "assets/a\".png",
+        "assets/a<.png",
+        "assets/a>.png",
+        "assets/a|.png",
+        "assets/a\u{1}.png",
+        "assets/a\u{85}.png",
+    ] {
+        assert_eq!(url_says(v), Some("bad_path"), "{v}");
+    }
+    for v in ["x.png", "other/x.png", "assets", "Assets/icon.png"] {
+        assert_eq!(url_says(v), Some("outside"), "{v}");
+    }
+    for v in ["assets/x.svg", "assets/x", "assets/x.png.txt"] {
+        assert_eq!(url_says(v), Some("not_image"), "{v}");
+    }
+    assert_eq!(url_says("assets/none.jpg"), Some("missing"));
+    assert_eq!(url_says("assets/ICON.png"), Some("missing"));
+    for v in ["assets/icon.png", "assets/Big.PNG", "assets/sub/a.gif"] {
+        assert_eq!(url_says(v), None, "{v}");
+    }
+    for ext in ["png", "jpg", "jpeg", "webp", "gif", "ico"] {
+        assert_eq!(
+            url_says(&format!("assets/n.{ext}")),
+            Some("missing"),
+            "{ext}"
+        );
+    }
+}
+
+#[test]
+fn functions_and_properties() {
+    assert_eq!(run("a{b:calc(1)}"), ["L5-007@1:5 function=calc"]);
+    assert_eq!(
+        run("a{b:expression(1)}"),
+        ["L5-007@1:5 function=expression"]
+    );
+    assert_eq!(
+        run("a{b:RGB(1,2,3); c: Rgba(1,2,3,4); d: Translatex(1)}"),
+        Vec::<String>::new()
+    );
+    let all = FUNCTIONS
+        .iter()
+        .filter(|f| !matches!(**f, "var" | "url"))
+        .map(|f| format!("{f}(1)"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(run(&format!("a{{b:{all}}}")), Vec::<String>::new());
+    assert_eq!(
+        run(
+            "a{qproperty-railheight:1; -QPROPERTY-Islands:1; qproperty-text:1; -qproperty-icon:x; qpropertyx:1}"
+        ),
+        [
+            "L5-008@1:49 property=qproperty-text",
+            "L5-008@1:67 property=-qproperty-icon"
+        ]
+    );
+    let all = QPROPERTIES
+        .iter()
+        .map(|p| format!("qproperty-{p}:1;"))
+        .collect::<String>();
+    assert_eq!(run(&format!("a{{{all}}}")), Vec::<String>::new());
+}
+
+#[test]
+fn variables() {
+    assert_eq!(
+        run("a{b:var(--nope)}"),
+        ["L5-009@1:5 problem=undefined name=var(--nope)"]
+    );
+    assert_eq!(run(":root{--a:1;} a{b:var(--a)}"), Vec::<String>::new());
+    assert_eq!(run_colors("a{b:var(--yasb-accent)}"), Vec::<String>::new());
+    assert_eq!(
+        run("a{b:var(--yasb-accent)}"),
+        ["L5-009@1:5 problem=undefined name=var(--yasb-accent)"]
+    );
+    assert_eq!(
+        run_colors("a{b:VAR(--yasb-accent)}"),
+        ["L5-009@1:5 problem=undefined name=VAR(--yasb-accent)"]
+    );
+    assert_eq!(
+        run_colors("a{b:var(--yasb-accent )}"),
+        ["L5-009@1:5 problem=undefined name=var(--yasb-accent )"]
+    );
+    assert_eq!(
+        run_colors("a{b:var(--yasb-nope)}"),
+        ["L5-009@1:5 problem=undefined name=var(--yasb-nope)"]
+    );
+    assert_eq!(
+        run_colors(":root{--yasb-accent: red; --yasb-own: 1;}"),
+        [
+            "L5-009@1:7 problem=defines_yasb name=--yasb-accent",
+            "L5-009@1:27 problem=defines_yasb name=--yasb-own"
+        ]
+    );
+    // The stand-in's own definitions are not the pack's.
+    assert_eq!(
+        run_colors("@import \"yasb_colors.css\";\na{b:var(--yasb-background)}"),
+        Vec::<String>::new()
+    );
+    assert_eq!(run("a{b:var(--é)}"), ["L5-009@1:5 problem=non_ascii_name"]);
+    assert_eq!(
+        run(":root{--a: var(--é);}"),
+        ["L5-009@1:7 problem=non_ascii_name"]
+    );
+    // Unresolved after substitution, and not spliced into another rule.
+    assert_eq!(
+        run(":root{--v: var(--nope);}\na{b:var(--v)}"),
+        ["L5-009@2:5 problem=undefined name=var(--nope)"]
+    );
+}
+
+#[test]
+fn a_value_spliced_into_a_token_is_l5_010() {
+    assert_eq!(
+        run(":root { --a: ur; }\n.b { image: var(--a)l(assets/none.png); }"),
+        ["L5-010@2:13 check=L5-006 problem=missing url=assets/none.png"]
+    );
+    assert_eq!(
+        run(":root{--f:expression;} a{b:var(--f)(1)}"),
+        ["L5-010@1:28 check=L5-007 function=expression"]
+    );
+    // Only the `(` came out of the variable: still spliced.
+    assert_eq!(
+        run(":root{--p:(;} a{b:expressionvar(--p)1)}"),
+        ["L5-010@1:19 check=L5-007 function=expression"]
+    );
+    // A variable inside the call's arguments doesn't make the call spliced.
+    assert_eq!(
+        run(":root{--x:1;} a{b:calc(var(--x))}"),
+        ["L5-007@1:19 function=calc"]
+    );
+    assert_eq!(
+        run(":root{--k:@font-face;} var(--k){}"),
+        ["L5-010@1:24 check=L5-004 at_rule=font-face"]
+    );
+    assert_eq!(
+        run(":root{--q:qproperty-text;} a{var(--q):1}"),
+        ["L5-010@1:30 check=L5-008 property=qproperty-text"]
+    );
+    assert_eq!(
+        run(":root{--c:);} a{b:var(--c)}"),
+        ["L5-010@1:19 check=L5-005 problem=unbalanced"]
+    );
+}
+
+#[test]
+fn double_slashes_and_comment_starts() {
+    assert_eq!(run("a{b:\"a\\/\\/b\"}"), ["L5-011@1:5 problem=in_value"]);
+    assert_eq!(run("a{b:\"a\\/\\*\"}"), ["L5-011@1:5 problem=in_value"]);
+    assert_eq!(
+        run(":root{--s:/;} a{b:var(--s)var(--s)}"),
+        ["L5-011@1:27 problem=slashes"]
+    );
+    assert_eq!(
+        run(":root{--s:/;--t:*;} a{b:var(--s)var(--t)}"),
+        [
+            "L5-011@1:25 problem=comment",
+            "L5-005@1:22 problem=unclosed"
+        ]
+    );
+    assert_eq!(run("a{b:1/2/3; c:1/ /2}"), Vec::<String>::new());
+    assert_eq!(
+        run("a{b:u\\72l(a\\/\\/b)}"),
+        [
+            "L5-011@1:5 problem=in_value",
+            "L5-006@1:5 problem=bad_path url=a//b"
+        ]
+    );
+}
+
+#[test]
+fn nesting_and_token_limits() {
+    let nest = |n: usize| format!("{}{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(run(&nest(32)), Vec::<String>::new());
+    assert_eq!(run(&nest(33)), ["L5-012@1:33 problem=depth"]);
+    // Stopping leaves no other finding behind, even in functions.
+    let vars = format!("{}{}", "var(".repeat(40), ")".repeat(40));
+    assert_eq!(run(&vars), ["L5-012@1:129 problem=depth"]);
+    assert_eq!(run(&"x ".repeat(MAX_TOKENS / 2)), Vec::<String>::new());
+    let over = format!("{}x", "x ".repeat(MAX_TOKENS / 2));
+    assert_eq!(
+        run(&over),
+        [format!("L5-012@1:{} problem=tokens", MAX_TOKENS + 1)]
+    );
+}
