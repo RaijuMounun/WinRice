@@ -163,7 +163,9 @@ fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
 /// rejected too (L4-025, spec 004 §2.2), and so on along a chain.
 fn rejected_refs(refs: &[(String, paths::Ref)], out: &mut report::Builder) {
     let mut done = vec![false; refs.len()];
-    loop {
+    // Every round but the last marks at least one use, so this many rounds
+    // always finish; the bound only keeps a broken change from looping.
+    for _ in 0..=refs.len() {
         let mut changed = false;
         for (i, (from, r)) in refs.iter().enumerate() {
             if done[i] || !out.has_error(Some(&r.id)) {
