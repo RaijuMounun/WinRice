@@ -37,6 +37,9 @@ const MAX_DEPTH: usize = 32;
 const MAX_EXPANDED: usize = 4 * 1024 * 1024;
 /// YASB's own bound on resolve passes (research §6).
 const VAR_PASSES: usize = 10;
+/// Findings per file; past this the layer stops (one bad file can otherwise
+/// produce a finding per byte).
+const MAX_HITS: usize = 100;
 const COLORS_FILE: &str = "yasb_colors.css";
 /// The colours YASB writes to `yasb_colors.css` (`system_colors.py`); each
 /// also gets an `-rgb` twin.
@@ -104,21 +107,27 @@ pub(super) struct Hit {
 /// `system_colors: true`.
 pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Vec<Hit> {
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let orig = match std::str::from_utf8(body) {
+    let raw = match std::str::from_utf8(body) {
         Ok(s) => s,
         Err(e) => {
             let before = String::from_utf8_lossy(&body[..e.valid_up_to()]);
-            return vec![hit_at(&before, before.len(), "L5-001", reason("utf8"))];
+            return positions(
+                &before,
+                vec![Raw::new("L5-001", before.len(), reason("utf8"))],
+            );
         }
     };
+    // YASB reads the file in text mode, where `\r\n` and a lone `\r` are
+    // `\n` (PR 16 review finding 2). Positions count lines the same way.
+    let orig = raw.replace("\r\n", "\n").replace('\r', "\n");
     if let Some(i) = orig.find('\0') {
-        return vec![hit_at(orig, i, "L5-001", reason("nul"))];
+        return positions(&orig, vec![Raw::new("L5-001", i, reason("nul"))]);
     }
-    let mut hits = Vec::new();
-    if let Err(stop) = run(orig, colors, pack, &mut hits) {
-        hits.push(hit_at(orig, stop.at, stop.rule, stop.args));
+    let mut found = Found::default();
+    if let Err(stop) = run(&orig, colors, pack, &mut found) {
+        found.push(stop.rule, stop.at, stop.args);
     }
-    hits
+    positions(&orig, found.raw)
 }
 
 fn reason(r: &str) -> Vec<(&'static str, String)> {
@@ -129,48 +138,116 @@ fn problem(p: &str) -> Vec<(&'static str, String)> {
     vec![("problem", p.to_owned())]
 }
 
-/// A hit that ends the layer for this file.
+type Args = Vec<(&'static str, String)>;
+
+/// A hit at a byte offset of the file; its line and column come last.
 #[derive(Debug)]
-struct Stop {
+struct Raw {
     rule: &'static str,
-    /// Byte offset in the file.
     at: usize,
-    args: Vec<(&'static str, String)>,
+    args: Args,
 }
 
-fn run(orig: &str, colors: bool, pack: &Pack<'_>, hits: &mut Vec<Hit>) -> Result<(), Stop> {
+impl Raw {
+    fn new(rule: &'static str, at: usize, args: Args) -> Self {
+        Self { rule, at, args }
+    }
+}
+
+/// A hit that ends the layer for this file.
+type Stop = Raw;
+
+/// The hits so far, at most `MAX_HITS`.
+#[derive(Debug, Default)]
+struct Found {
+    raw: Vec<Raw>,
+}
+
+impl Found {
+    fn push(&mut self, rule: &'static str, at: usize, args: Args) {
+        if !self.full() {
+            self.raw.push(Raw::new(rule, at, args));
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.raw.len() >= MAX_HITS
+    }
+}
+
+fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<(), Stop> {
     let first = strip_comments(&Text::source(orig));
-    let inlined = imports(&first, colors, orig, hits);
+    let inlined = imports(&first, colors, found);
     let text = strip_comments(&inlined);
     let (text, defs) = roots(&text)?;
     for d in &defs {
         if d.from == Origin::Source && d.name.starts_with("--yasb-") {
-            hits.push(hit_at(
-                orig,
-                d.at,
+            found.push(
                 "L5-009",
+                d.at,
                 vec![
                     ("problem", "defines_yasb".to_owned()),
                     ("name", d.name.clone()),
                 ],
-            ));
+            );
         }
     }
     let vars = resolve(defs)?;
     let text = substitute(&text, &vars)?;
+    // YASB will read WinRice's output again: an import or a `:root` block
+    // that only formed now (in a string, through a removed block or a
+    // variable) must not be there for it to find (PR 16 review finding 3).
+    for m in import_matches(&text.s) {
+        found.push("L5-011", text.offset(m.start), problem("import"));
+    }
+    for (k, _, _) in root_blocks(&text.s) {
+        found.push("L5-011", text.offset(k), problem("root"));
+    }
     let mut walk = Walk {
         text: &text,
-        orig,
         pack,
         colors,
-        hits: Vec::new(),
+        found,
         tokens: 0,
         stop: false,
     };
     let mut parser = Parser::new(&text.s);
     walk.block(&mut parser, 0);
-    hits.extend(walk.hits);
     Ok(())
+}
+
+/// Lines and columns (1-based, columns in characters) of hits at byte
+/// offsets of `s`, found in one pass over it.
+fn positions(s: &str, raw: Vec<Raw>) -> Vec<Hit> {
+    let mut order: Vec<usize> = (0..raw.len()).collect();
+    order.sort_by_key(|&i| raw[i].at);
+    let mut place = vec![(1, 1); raw.len()];
+    let (mut line, mut column) = (1usize, 1usize);
+    let mut chars = s.char_indices().peekable();
+    for i in order {
+        while let Some(&(p, c)) = chars.peek() {
+            if p + c.len_utf8() > raw[i].at {
+                break;
+            }
+            if c == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+            chars.next();
+        }
+        place[i] = (line, column);
+    }
+    raw.into_iter()
+        .zip(place)
+        .map(|(r, (line, column))| Hit {
+            rule: r.rule,
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            column: u32::try_from(column).unwrap_or(u32::MAX),
+            args: r.args,
+        })
+        .collect()
 }
 
 /// Where a byte of the processed text came from.
@@ -293,87 +370,151 @@ struct Import {
     path: String,
 }
 
+/// The first index in `from..end` where `hit` holds. It keeps its last
+/// answer, and callers ask with a growing `from`, so repeated scans of a
+/// long run stay linear (PR 16 review finding 4).
+#[derive(Debug, Default)]
+struct Next {
+    last: Option<(usize, Option<usize>)>,
+}
+
+impl Next {
+    fn find(&mut self, from: usize, end: usize, hit: impl Fn(usize) -> bool) -> Option<usize> {
+        if let Some((f, found)) = self.last
+            && from >= f
+            && found.is_none_or(|x| x >= from)
+        {
+            return found;
+        }
+        let found = (from..end).find(|&i| hit(i));
+        self.last = Some((from, found));
+        found
+    }
+}
+
 /// YASB's import regex, `@import\s+(?:url\((["\']?)([^)]+?)\1\)|
 /// (["\'])(.+?)\3)\s*;` with `re.IGNORECASE`, matched left to right
 /// without overlap like `re.sub`.
 fn import_matches(s: &str) -> Vec<Import> {
+    let mut scan = Scan {
+        s,
+        paren: Next::default(),
+        after_paren: None,
+        newline: Next::default(),
+        quotes: [Next::default(), Next::default()],
+    };
     let mut out: Vec<Import> = Vec::new();
     for (k, _) in s.match_indices('@') {
         if out.last().is_some_and(|m| k < m.end) {
             continue;
         }
-        if let Some(m) = import_at(s, k) {
+        if let Some(m) = scan.import_at(k) {
             out.push(m);
         }
     }
     out
 }
 
-fn import_at(s: &str, k: usize) -> Option<Import> {
-    let mut rest = &s[k + 1..];
-    for want in "import".chars() {
-        let c = rest.chars().next()?;
-        let same = c.to_ascii_lowercase() == want || (want == 'i' && matches!(c, 'ı' | 'İ'));
-        if !same {
+/// What the import scan remembers between `@`s.
+struct Scan<'a> {
+    s: &'a str,
+    paren: Next,
+    /// The last `)` looked at and where its `\s*;` ends.
+    after_paren: Option<(usize, Option<usize>)>,
+    newline: Next,
+    /// Quotes (`"`, `'`) followed by `\s*;`.
+    quotes: [Next; 2],
+}
+
+/// The end of `\s*;` at `p`.
+fn semicolon_end(s: &str, p: usize) -> Option<usize> {
+    let semi = p + spaces(&s[p..]);
+    s[semi..].starts_with(';').then_some(semi + 1)
+}
+
+impl Scan<'_> {
+    fn import_at(&mut self, k: usize) -> Option<Import> {
+        let s = self.s;
+        let mut rest = &s[k + 1..];
+        for want in "import".chars() {
+            let c = rest.chars().next()?;
+            let same = c.to_ascii_lowercase() == want || (want == 'i' && matches!(c, 'ı' | 'İ'));
+            if !same {
+                return None;
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        let gap = spaces(rest);
+        if gap == 0 {
             return None;
         }
-        rest = &rest[c.len_utf8()..];
+        let p = s.len() - rest.len() + gap;
+        let (path, close) = match self.url_form(p) {
+            Some(found) => found,
+            None => self.string_form(p)?,
+        };
+        Some(Import {
+            start: k,
+            end: close,
+            path: path.trim_matches(['\'', '"']).to_owned(),
+        })
     }
-    let gap = spaces(rest);
-    if gap == 0 {
-        return None;
-    }
-    let p = s.len() - rest.len() + gap;
-    let (path, close) = url_form(s, p).or_else(|| string_form(s, p))?;
-    Some(Import {
-        start: k,
-        end: close,
-        path: path.trim_matches(['\'', '"']).to_owned(),
-    })
-}
 
-/// `url\((["\']?)([^)]+?)\1\)\s*;` at `p`; the path and the end of the
-/// match.
-fn url_form(s: &str, p: usize) -> Option<(&str, usize)> {
-    let head = s.get(p..p + 4)?;
-    if !head.eq_ignore_ascii_case("url(") {
-        return None;
+    /// `url\((["\']?)([^)]+?)\1\)\s*;` at `p`; the path and the end of the
+    /// match.
+    fn url_form(&mut self, p: usize) -> Option<(&str, usize)> {
+        let s = self.s;
+        let head = s.get(p..p + 4)?;
+        if !head.eq_ignore_ascii_case("url(") {
+            return None;
+        }
+        let c0 = p + 4;
+        let b = s.as_bytes();
+        let k = self.paren.find(c0, b.len(), |i| b[i] == b')')?;
+        let quoted = matches!(b[c0], b'"' | b'\'') && k >= c0 + 3 && b[k - 1] == b[c0];
+        let path = if quoted {
+            &s[c0 + 1..k - 1]
+        } else if k > c0 {
+            &s[c0..k]
+        } else {
+            return None;
+        };
+        let after = k + 1;
+        let end = match self.after_paren {
+            Some((a, end)) if a == after => end,
+            _ => {
+                let end = semicolon_end(s, after);
+                self.after_paren = Some((after, end));
+                end
+            }
+        };
+        end.map(|e| (path, e))
     }
-    let c0 = p + 4;
-    let k = s[c0..].find(')')? + c0;
-    let b = s.as_bytes();
-    let quoted = matches!(b[c0], b'"' | b'\'') && k >= c0 + 3 && b[k - 1] == b[c0];
-    let path = if quoted {
-        &s[c0 + 1..k - 1]
-    } else if k > c0 {
-        &s[c0..k]
-    } else {
-        return None;
-    };
-    let after = k + 1;
-    let semi = after + spaces(&s[after..]);
-    (s[semi..].starts_with(';')).then_some((path, semi + 1))
-}
 
-/// `(["\'])(.+?)\3\s*;` at `p`.
-fn string_form(s: &str, p: usize) -> Option<(&str, usize)> {
-    let b = s.as_bytes();
-    let q = *b.get(p)?;
-    if q != b'"' && q != b'\'' {
-        return None;
-    }
-    let c0 = p + 1;
-    let line_end = s[c0..].find('\n').map_or(s.len(), |n| c0 + n);
-    for j in c0 + 1..line_end {
-        if b[j] != q {
-            continue;
+    /// `(["\'])(.+?)\3\s*;` at `p`: the first matching quote followed by
+    /// `\s*;`, before the line ends.
+    fn string_form(&mut self, p: usize) -> Option<(&str, usize)> {
+        let s = self.s;
+        let b = s.as_bytes();
+        let q = *b.get(p)?;
+        let which = match q {
+            b'"' => 0,
+            b'\'' => 1,
+            _ => return None,
+        };
+        let c0 = p + 1;
+        let line_end = self
+            .newline
+            .find(c0, b.len(), |i| b[i] == b'\n')
+            .unwrap_or(b.len());
+        let j = self.quotes[which].find(c0 + 1, b.len(), |j| {
+            b[j] == q && semicolon_end(s, j + 1).is_some()
+        })?;
+        if j >= line_end {
+            return None;
         }
-        let semi = j + 1 + spaces(&s[j + 1..]);
-        if s[semi..].starts_with(';') {
-            return Some((&s[c0..j], semi + 1));
-        }
+        Some((&s[c0..j], semicolon_end(s, j + 1)?))
     }
-    None
 }
 
 /// Starts of the at-keywords outside any block.
@@ -417,7 +558,7 @@ fn is_color(name: &str) -> bool {
 /// YASB's import step: every match becomes the colours stand-in (the first
 /// allowed one) or nothing (YASB inlines nothing for a missing file and
 /// skips a second import of the same file). L5-002 and L5-003 here.
-fn imports(t: &Text, colors: bool, orig: &str, hits: &mut Vec<Hit>) -> Text {
+fn imports(t: &Text, colors: bool, found: &mut Found) -> Text {
     let tops = top_at_keywords(&t.s);
     let mut out = Text::empty(t.end);
     let mut from = 0;
@@ -436,12 +577,11 @@ fn imports(t: &Text, colors: bool, orig: &str, hits: &mut Vec<Hit>) -> Text {
             None
         };
         match refused {
-            Some((rule, p)) => hits.push(hit_at(
-                orig,
-                at,
+            Some((rule, p)) => found.push(
                 rule,
+                at,
                 vec![("problem", p.to_owned()), ("path", clip(&m.path))],
-            )),
+            ),
             None if !inlined => {
                 out.insert(&colors_file(), at, Origin::Import);
                 inlined = true;
@@ -470,24 +610,39 @@ fn roots(t: &Text) -> Result<(Text, Vec<Def>), Stop> {
     let mut out = Text::empty(t.end);
     let mut defs = Vec::new();
     let mut from = 0;
-    for (k, _) in s.match_indices(":root") {
-        if k < from {
-            continue;
-        }
-        let open = k + 5 + spaces(&s[k + 5..]);
-        let close = s[open..]
-            .starts_with('{')
-            .then(|| s[open + 1..].find('}'))
-            .flatten();
-        let Some(close) = close.map(|c| open + 1 + c) else {
-            continue;
-        };
+    for (k, open, close) in root_blocks(s) {
         definitions(t, open + 1..close, &mut defs)?;
         out.copy(t, from..k);
         from = close + 1;
     }
     out.copy(t, from..s.len());
     Ok((out, defs))
+}
+
+/// YASB's `:root\s*{([^}]*)}` matches, left to right without overlap: where
+/// each starts, its `{` and its `}`.
+fn root_blocks(s: &str) -> Vec<(usize, usize, usize)> {
+    let b = s.as_bytes();
+    let mut brace = Next::default();
+    let mut out: Vec<(usize, usize, usize)> = Vec::new();
+    for (k, _) in s.match_indices(":root") {
+        if out.last().is_some_and(|m| k <= m.2) {
+            continue;
+        }
+        let Some(open) = root_open(s, k) else {
+            continue;
+        };
+        if let Some(close) = brace.find(open + 1, b.len(), |i| b[i] == b'}') {
+            out.push((k, open, close));
+        }
+    }
+    out
+}
+
+/// The `{` of `:root\s*{` at `k`.
+fn root_open(s: &str, k: usize) -> Option<usize> {
+    let open = k + 5 + spaces(&s[k + 5..]);
+    s[open..].starts_with('{').then_some(open)
 }
 
 /// ASCII `[\w-]`; a non-ASCII character is `None` (Python's `\w` might take
@@ -522,47 +677,57 @@ fn non_ascii(at: usize) -> Stop {
 /// `re.finditer(r"--([\w-]+)\s*:\s*([^;]+);", content)`.
 fn definitions(t: &Text, r: Range<usize>, defs: &mut Vec<Def>) -> Result<(), Stop> {
     let c = &t.s[r.clone()];
+    let mut semis = Next::default();
     let mut next = 0;
     for (i, _) in c.match_indices("--") {
         if i < next {
             continue;
         }
-        let read = definition(c, i).map_err(|()| non_ascii(t.offset(r.start + i)))?;
-        if let Some((name, value, end)) = read {
-            defs.push(Def {
-                name: name.to_owned(),
-                value,
-                from: t.from[r.start + i],
-                at: t.offset(r.start + i),
-            });
-            next = end;
+        let read = definition(c, i, &mut semis).map_err(|()| non_ascii(t.offset(r.start + i)))?;
+        match read {
+            Ok((name, value, end)) => {
+                defs.push(Def {
+                    name: name.to_owned(),
+                    value,
+                    from: t.from[r.start + i],
+                    at: t.offset(r.start + i),
+                });
+                next = end;
+            }
+            // A `--` inside the same name fails the same way.
+            Err(name_end) => next = name_end,
         }
     }
     Ok(())
 }
 
-fn definition(c: &str, i: usize) -> Result<Option<(&str, String, usize)>, ()> {
+/// The definition at `i` (name, value, end), or where its name ends when
+/// there is none.
+type Read<'c> = Result<(&'c str, String, usize), usize>;
+
+fn definition<'c>(c: &'c str, i: usize, semis: &mut Next) -> Result<Read<'c>, ()> {
     let n = name_len(&c[i + 2..])?;
-    if n == 0 {
-        return Ok(None);
-    }
     let name_end = i + 2 + n;
+    if n == 0 {
+        return Ok(Err(name_end));
+    }
     let colon = name_end + spaces(&c[name_end..]);
     if !c[colon..].starts_with(':') {
-        return Ok(None);
+        return Ok(Err(name_end));
     }
     let gap = spaces(&c[colon + 1..]);
     let v0 = colon + 1 + gap;
-    let Some(semi) = c[v0..].find(';').map(|p| v0 + p) else {
-        return Ok(None);
+    let b = c.as_bytes();
+    let Some(semi) = semis.find(v0, b.len(), |p| b[p] == b';') else {
+        return Ok(Err(name_end));
     };
     // `[^;]+` needs a character: with none after the gap, `\s*` gives one
     // back.
     if semi == v0 && gap == 0 {
-        return Ok(None);
+        return Ok(Err(name_end));
     }
     let value = c[v0..semi].trim_matches(py_space).to_owned();
-    Ok(Some((&c[i..name_end], value, semi + 1)))
+    Ok(Ok((&c[i..name_end], value, semi + 1)))
 }
 
 /// A `var\((--[\w-]+)\)` match: its range and the name's range.
@@ -609,6 +774,9 @@ fn resolve(defs: Vec<Def>) -> Result<HashMap<String, String>, Stop> {
         for (idx, name) in names.iter().enumerate() {
             let value = &vars[name];
             let found = var_matches(value).map_err(|_| non_ascii(at[idx]))?;
+            // Checked while the value grows, so it never gets far past the
+            // limit (PR 16 review finding 1).
+            let others = total - value.len();
             let mut new = String::new();
             let mut from = 0;
             for (whole, n) in found {
@@ -616,14 +784,17 @@ fn resolve(defs: Vec<Def>) -> Result<HashMap<String, String>, Stop> {
                     new.push_str(&value[from..whole.start]);
                     new.push_str(v);
                     from = whole.end;
+                    if others + new.len() > MAX_EXPANDED {
+                        return Err(expansion(at[idx]));
+                    }
                 }
             }
             new.push_str(&value[from..]);
+            if others + new.len() > MAX_EXPANDED {
+                return Err(expansion(at[idx]));
+            }
             if new != *value {
-                total = total - value.len() + new.len();
-                if total > MAX_EXPANDED {
-                    return Err(expansion(at[idx]));
-                }
+                total = others + new.len();
                 vars.insert(name.clone(), new);
                 changed = true;
             }
@@ -671,30 +842,12 @@ fn clip(s: &str) -> String {
     s.chars().take(100).collect()
 }
 
-/// 1-based line and column (in characters) of byte `off` of `s`.
-fn hit_at(s: &str, off: usize, rule: &'static str, args: Vec<(&'static str, String)>) -> Hit {
-    let o = (0..=off.min(s.len()))
-        .rev()
-        .find(|&i| s.is_char_boundary(i))
-        .unwrap_or(0);
-    let before = &s[..o];
-    let line = before.matches('\n').count() + 1;
-    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    Hit {
-        rule,
-        line: u32::try_from(line).unwrap_or(u32::MAX),
-        column: u32::try_from(column).unwrap_or(u32::MAX),
-        args,
-    }
-}
-
 /// The token checks on the processed text.
 struct Walk<'a, 'p> {
     text: &'a Text,
-    orig: &'a str,
     pack: &'a Pack<'p>,
     colors: bool,
-    hits: Vec<Hit>,
+    found: &'a mut Found,
     tokens: usize,
     stop: bool,
 }
@@ -721,8 +874,10 @@ impl Walk<'_, '_> {
         } else {
             (rule, args)
         };
-        let off = self.text.offset(start);
-        self.hits.push(hit_at(self.orig, off, rule, args));
+        self.found.push(rule, self.text.offset(start), args);
+        if self.found.full() {
+            self.stop = true;
+        }
     }
 
     /// Checks the tokens of one block level and returns them.
@@ -805,9 +960,15 @@ impl Walk<'_, '_> {
             Token::AtKeyword(name) => {
                 self.hit("L5-004", start, end, vec![("at_rule", clip(name))]);
             }
-            Token::QuotedString(s) => self.slashes(s, start, end),
+            Token::QuotedString(s) => {
+                self.closed(start, end);
+                self.slashes(s, start, end);
+                self.decoded(s, start, end);
+            }
             Token::UnquotedUrl(u) => {
+                self.closed(start, end);
                 self.slashes(u, start, end);
+                self.decoded(u, start, end);
                 self.url(u, start, end);
             }
             Token::Ident(name) => {
@@ -820,6 +981,41 @@ impl Walk<'_, '_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// L5-005: a string or URL that the end of the file cut off; `cssparser`
+    /// returns it as a whole token (PR 16 review finding 5).
+    fn closed(&mut self, start: usize, end: usize) {
+        let src = &self.text.s[start..end];
+        let close = if src.starts_with(['"', '\'']) {
+            &src[..1]
+        } else {
+            ")"
+        };
+        let ok = src.len() >= 2
+            && src.strip_suffix(close).is_some_and(|body| {
+                body.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0
+            });
+        if !ok {
+            self.hit("L5-005", start, end, problem("unterminated"));
+        }
+    }
+
+    /// L5-011: an escape that decodes to an import or a `:root` block YASB
+    /// would act on in the output (the text check covers the rest).
+    fn decoded(&mut self, value: &str, start: usize, end: usize) {
+        if !self.text.s[start..end].contains('\\') {
+            return;
+        }
+        if !import_matches(value).is_empty() {
+            self.hit("L5-011", start, end, problem("import"));
+        }
+        if value
+            .match_indices(":root")
+            .any(|(k, _)| root_open(value, k).is_some())
+        {
+            self.hit("L5-011", start, end, problem("root"));
         }
     }
 

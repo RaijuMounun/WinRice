@@ -196,9 +196,9 @@ fn the_colours_stand_in_has_yasb_s_shape() {
 
 fn imported(css: &str, colors: bool) -> (Text, Vec<String>) {
     let t = strip_comments(&Text::source(css));
-    let mut hits = Vec::new();
-    let out = imports(&t, colors, css, &mut hits);
-    let hits = hits
+    let mut found = Found::default();
+    let out = imports(&t, colors, &mut found);
+    let hits = positions(css, found.raw)
         .into_iter()
         .map(|h| format!("{}@{}:{} {}", h.rule, h.line, h.column, h.args[0].1))
         .collect();
@@ -464,17 +464,20 @@ fn positions_follow_the_file_through_the_steps() {
         run(":root{--x: 1;}\nab{c:var(--x) calc(1)}"),
         ["L5-007@2:15 function=calc"]
     );
-    assert_eq!(
-        hit_at("ab\néx", 5, "R", Vec::new()),
-        Hit {
-            rule: "R",
-            line: 2,
-            column: 2,
-            args: Vec::new()
-        }
-    );
-    assert_eq!(hit_at("é", 1, "R", Vec::new()).column, 1);
-    assert_eq!(hit_at("ab", 9, "R", Vec::new()).column, 3);
+    let at = |s: &str, off: usize| {
+        let h = &positions(s, vec![Raw::new("R", off, Vec::new())])[0];
+        (h.line, h.column)
+    };
+    assert_eq!(at("ab\néx", 5), (2, 2));
+    assert_eq!(at("é", 1), (1, 1));
+    assert_eq!(at("ab", 9), (1, 3));
+    // Many hits are placed in one pass, each in its own order.
+    let raw = [4, 0, 2].map(|o| Raw::new("R", o, Vec::new())).into();
+    let got: Vec<(u32, u32)> = positions("a\nbc", raw)
+        .iter()
+        .map(|h| (h.line, h.column))
+        .collect();
+    assert_eq!(got, [(2, 3), (1, 1), (2, 1)]);
 }
 
 #[test]
@@ -767,5 +770,115 @@ fn nesting_and_token_limits() {
     assert_eq!(
         run(&over),
         [format!("L5-012@1:{} problem=tokens", MAX_TOKENS + 1)]
+    );
+}
+
+// --- PR 16 review findings ---------------------------------------------
+
+/// Review finding 1: growth is stopped while a value is built, not after.
+#[test]
+fn growth_stops_before_the_value_is_built() {
+    let started = std::time::Instant::now();
+    let e = resolve(vec![
+        def("--b", &"x".repeat(100_000)),
+        def("--a", &"var(--b)".repeat(20_000)),
+    ])
+    .expect_err("past the limit");
+    assert_eq!(e.rule, "L5-012");
+    // Unbounded, the value would reach 2 GB first.
+    assert!(
+        started.elapsed().as_secs_f64() < 0.5,
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// Review finding 2: YASB reads the file with universal newlines, so a lone
+/// CR ends a `//` comment.
+#[test]
+fn a_lone_cr_ends_a_line() {
+    assert_eq!(
+        run("//x\r@import \"evil.css\";\r.a { b: expression(1); }"),
+        [
+            "L5-002@2:1 problem=file path=evil.css",
+            "L5-007@3:9 function=expression"
+        ]
+    );
+    assert_eq!(run("a{}\r\n.b{c:calc(1)}"), ["L5-007@2:6 function=calc"]);
+}
+
+/// Review finding 3: an `@import` YASB would see in the output, made by
+/// substitution, a removed `:root` block or an escape, is refused.
+#[test]
+fn an_import_formed_inside_a_string_is_refused() {
+    for css in [
+        ":root{--a:'evil.css';} .a{font-family:\"@import var(--a);\";}",
+        ".a{font-family:\"@imp:root{}ort 'evil.css';\";}",
+        ".a{font-family:\"\\40 import 'evil.css';\";}",
+    ] {
+        let got = run(css);
+        assert!(
+            got.iter()
+                .any(|h| h.starts_with("L5-011@") && h.contains("problem=import")),
+            "{css}: {got:?}"
+        );
+    }
+    let got = run(".a{font-family:\"\\3a root {\";}");
+    assert!(got.iter().any(|h| h.contains("problem=root")), "{got:?}");
+}
+
+/// Review finding 4: findings are capped, and no input within the limits
+/// takes long (spec 004 §4: under 2 s).
+#[test]
+fn findings_are_capped() {
+    assert_eq!(run(&")".repeat(1000)).len(), MAX_HITS);
+}
+
+#[test]
+fn large_inputs_stay_fast() {
+    let mib = 1024 * 1024;
+    for (name, css) in [
+        ("parens", ")".repeat(mib)),
+        ("dashes", format!(":root{{{}}}", "-".repeat(mib))),
+        (
+            "open definitions",
+            format!(":root{{{}}}", "--a:".repeat(mib / 4)),
+        ),
+        ("open roots", ":root{".repeat(mib / 6)),
+        ("open strings", "@import \"".repeat(mib / 9)),
+        ("open urls", "@import url(".repeat(mib / 12)),
+    ] {
+        let started = std::time::Instant::now();
+        let _ = run(&css);
+        let took = started.elapsed().as_secs_f64();
+        assert!(took < 3.0, "{name}: {took:.1} s");
+    }
+}
+
+/// Review finding 5: a string or URL cut off by the end of the file.
+#[test]
+fn an_unterminated_string_or_url_is_refused() {
+    assert_eq!(run("\"abc"), ["L5-005@1:1 problem=unterminated"]);
+    assert_eq!(
+        run("a{b:\"abc\\\"}"),
+        [
+            "L5-005@1:5 problem=unterminated",
+            "L5-005@1:2 problem=unclosed"
+        ]
+    );
+    assert_eq!(
+        run("url(assets/icon.png"),
+        ["L5-005@1:1 problem=unterminated"]
+    );
+    assert_eq!(
+        run("url(assets/icon.png\\)"),
+        [
+            "L5-005@1:1 problem=unterminated",
+            "L5-006@1:1 problem=not_image url=assets/icon.png)"
+        ]
+    );
+    assert_eq!(
+        run("a{b:\"a\\\\\"; c:'x'; d:url(assets/icon.png)}"),
+        Vec::<String>::new()
     );
 }

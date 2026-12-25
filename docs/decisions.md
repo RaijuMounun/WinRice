@@ -32,6 +32,12 @@ Reversible details within spec 004 §5.7, decided in step 6; listed in the PR fo
 - **L5-010:** a finding of L5-002, 004, 005, 006, 007 or 008 whose token came out of a `var()` is reported as L5-010 with the original rule in `check`. L5-009, L5-011 and L5-012 keep their own ids.
 - **Smaller choices:** L5-007 and L5-008 compare ignoring ASCII case; a lone `var()` is allowed only as `var(--yasb-…)` in lower case with nothing else inside; L5-011 also refuses two adjacent `/` tokens and a comment token (from an unclosed `/*` or a spliced one); L5-006 also refuses `#` in a path and needs the exact case of the file name; a depth or token overflow stops the walk.
 - **For step 7 (canonical output), found here:** YASB removes each whole `:root` block, so other declarations in it never reach Qt (spec 004 §7.2 says they stay; the output should follow YASB). The output must keep `#RRGGBBAA` as written (YASB reorders it), drop the stand-in's bytes and write the import back.
+- **PR 16 review (Sonnet, 5 findings, all fixed with a failing test first):**
+  - `var()` growth is checked while a value is built, so a small file can't build gigabytes first.
+  - The file is read with universal newlines as YASB reads it: a lone CR ends a `//` comment.
+  - An `@import` or `:root { … }` that forms only after the steps (in a string, through a removed block, a variable or an escape) is L5-011 `import` / `root`, since YASB would act on it in WinRice's output. Spec 004's L5-011 row is amended to say so (waits for the user).
+  - Scans remember their last answer, so no input within the limits is quadratic. Findings stop at 100 per file.
+  - A string or URL cut off by the end of the file is L5-005 `unterminated` (`cssparser` returns it as a whole token).
 - **Not checked yet:** the 73 gallery stylesheets were not run through L5 (not on this machine; downloading them again needs the user's go-ahead).
 
 ## 2026-12-25: L4-023 and L4-032 amended (user left it to me)
