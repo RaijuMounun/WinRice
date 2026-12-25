@@ -1,0 +1,15 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.control_center.ControlCenterWidget"
+    options:
+      sections:
+        quick_actions:
+          actions:
+            - id: "x"
+              label: "X"
+              icon: "i"
+              command: "calc.exe"

@@ -1,0 +1,9 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "glazewm.workspaces.GlazewmWorkspacesWidget"
+    options:
+      glazewm_server_uri: "ws://example.com:6123"

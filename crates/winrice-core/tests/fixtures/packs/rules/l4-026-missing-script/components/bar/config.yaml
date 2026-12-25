@@ -1,0 +1,10 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      callbacks:
+        on_left: "exec powershell -File ${COMPONENT}/scripts/gone.ps1"

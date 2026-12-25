@@ -168,6 +168,9 @@ pub struct Command {
     /// The high-risk patterns matched; empty for `normal`.
     pub patterns: Vec<&'static str>,
     pub effect: Effect,
+    /// For `widget-removed`: the lists of bars and groupers it was taken
+    /// out of (spec 004 §6.1).
+    pub removed_from: Vec<String>,
 }
 
 /// A widget instance that loses something without commands.
@@ -233,7 +236,7 @@ impl Builder {
         self.findings.push(f);
     }
 
-    fn has_error(&self, component: Option<&str>) -> bool {
+    pub(super) fn has_error(&self, component: Option<&str>) -> bool {
         self.findings
             .iter()
             .any(|f| f.severity == Severity::Error && f.component.as_deref() == component)

@@ -6,6 +6,6 @@ widgets:
   w:
     type: "yasb.wallpapers.WallpapersWidget"
     options:
-      image_path: "walls"
+      image_path: "${COMPONENT}/assets/walls"
       callbacks:
         on_left: "change_wallpaper C:\\x.png"

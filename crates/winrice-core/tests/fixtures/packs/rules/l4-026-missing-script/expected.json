@@ -1,0 +1,1 @@
+{"pack":"ok","findings":[],"components":{"bar":{"verdict":"rejected","findings":["L4-012@config.yaml:10","L4-026@config.yaml:10","L4-027@scripts/a.ps1"],"commands":1,"widgets_losing":["w"]}}}

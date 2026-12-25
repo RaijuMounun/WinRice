@@ -1,0 +1,11 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.wallpapers.WallpapersWidget"
+    options:
+      image_path: "${COMPONENT}/assets/walls"
+      run_after:
+        - "cmd /c echo hi"
