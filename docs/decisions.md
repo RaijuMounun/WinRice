@@ -32,6 +32,8 @@ Reversible details within spec 004 §7.1; listed in the PR for the user to check
 - **The report carries the outputs** (`outputs.config_with`, `config_without`), so `--json` prints them; `None` for a rejected component. The CSS outputs come in 7d.
 - **Catalogue checks:** every output of every fixture (100 now) is ASCII, has one header comment and no other, has `update_check: false`, and reads back through WinRice's front door to the same bytes (guarantees 1, 2, 4). Two fixtures compare their outputs byte for byte (`accept-canonical-yaml`, `strip-customwidget-only-widget`). Still to do in M2: the PyYAML harness (guarantee 3, step 8) and §13's walk of the without-commands output for command keys.
 
+- **PR 20 review fixes (red test first):** a key longer than 1024 characters once quoted is written in the explicit `? key` / `: value` form, because PyYAML and libyaml read simple keys only that far. Each output goes through WinRice's own size limit (L1-007) and YAML front door (L2) again; one that fails rejects the component with that rule and `output=with|without`, because escapes can make the output up to six times the pack's text (guarantee 1). This reuses the existing rule ids instead of adding a rule. `update_check: false` has one owner, L4-002. The catalogue check also asserts that a rejected component has no outputs and any other one has both.
+
 ## 2026-12-26: M2 step 7b, details decided while implementing L6
 
 Reversible details within spec 004 §5.8; listed in the PR for the user to check.

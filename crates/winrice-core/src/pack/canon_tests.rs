@@ -170,25 +170,36 @@ fn a_root_that_is_not_a_map_is_written_too() {
     assert_eq!(yaml(&list, "P", "1", "b").lines().nth(1), Some("- 1"));
 }
 
+/// PR 20 review finding 1: PyYAML and libyaml read a simple key only up to
+/// 1024 characters; a longer one is written in the explicit form.
 #[test]
-fn update_check_is_turned_off() {
-    let mut t = read("a: 1\nupdate_check: true\nb: 2\n");
-    no_update_check(&mut t);
-    assert_eq!(
-        yaml(&t, "P", "1", "b").split_once('\n').map(|x| x.1),
-        Some("\"a\": 1\n\"update_check\": false\n\"b\": 2\n")
-    );
-    let mut t = read("a: 1\n");
-    no_update_check(&mut t);
-    assert_eq!(
-        yaml(&t, "P", "1", "b").split_once('\n').map(|x| x.1),
-        Some("\"a\": 1\n\"update_check\": false\n")
-    );
-    let mut s = Node {
-        value: Value::Int(1),
+fn a_long_key_is_written_explicitly() {
+    for n in [1020, 1022, 1023, 1200] {
+        let k = "k".repeat(n);
+        // The source uses the explicit form too, so every length reads.
+        let src = format!("? \"{k}\"\n: 1\nlist:\n  - ? \"{k}\"\n    : [1]\n    b: 2\n");
+        let tree = read(&src);
+        let text = yaml(&tree, "P", "1", "b");
+        let again = yaml::read(text.as_bytes()).unwrap_or_else(|p| panic!("{n}: {p:?}\n{text}"));
+        assert_eq!(plain(&again), plain(&tree), "{n}");
+        assert_eq!(yaml(&again, "P", "1", "b"), text, "{n}");
+        let explicit = text.contains("? \"");
+        assert_eq!(explicit, n + 2 > MAX_SIMPLE_KEY, "{n}");
+    }
+}
+
+/// Mutants the first run of PR 20 kept alive: an empty list at the root,
+/// and a list in a list deeper than one level.
+#[test]
+fn empty_roots_and_deep_lists() {
+    let empty = Node {
+        value: Value::Seq(Vec::new()),
         line: 1,
         column: 1,
     };
-    no_update_check(&mut s);
-    assert_eq!(s.value, Value::Int(1));
+    assert_eq!(yaml(&empty, "P", "1", "b").lines().nth(1), Some("[]"));
+    assert_eq!(
+        body("a:\n  b:\n    - [1, [2]]\n"),
+        concat!("\"a\":\n", "  \"b\":\n", "    - - 1\n", "      - - 2\n",)
+    );
 }

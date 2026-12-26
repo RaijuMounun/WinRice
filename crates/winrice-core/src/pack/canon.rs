@@ -7,6 +7,12 @@
 use super::yaml::{Node, Value};
 use std::fmt::Write as _;
 
+/// PyYAML (`scanner.py`, `stale_possible_simple_keys`) and libyaml read a
+/// simple key only when its `:` comes within this many characters; a longer
+/// key is written in the explicit `? key` / `: value` form (PR 20 review
+/// finding 1).
+const MAX_SIMPLE_KEY: usize = 1024;
+
 /// The canonical text of `root`, under a one-line header naming the pack
 /// and the component.
 #[must_use]
@@ -28,23 +34,6 @@ pub fn yaml(root: &Node, pack: &str, version: &str, component: &str) -> String {
     out
 }
 
-/// Sets `update_check: false` (spec 004 §7.1): in place when the key is
-/// there, at the end otherwise, so the other keys keep their order.
-pub fn no_update_check(root: &mut Node) {
-    let Value::Map(m) = &mut root.value else {
-        return;
-    };
-    let off = Node {
-        value: Value::Bool(false),
-        line: 0,
-        column: 0,
-    };
-    match m.iter_mut().find(|(k, _)| k == "update_check") {
-        Some((_, v)) => *v = off,
-        None => m.push(("update_check".to_owned(), off)),
-    }
-}
-
 fn indent(out: &mut String, n: usize) {
     out.extend(std::iter::repeat_n(' ', n));
 }
@@ -56,7 +45,15 @@ fn entries(out: &mut String, m: &[(String, Node)], depth: usize, inline: bool) {
         if !(inline && i == 0) {
             indent(out, depth);
         }
-        out.push_str(&quoted(k));
+        let key = quoted(k);
+        if key.len() > MAX_SIMPLE_KEY {
+            out.push_str("? ");
+            out.push_str(&key);
+            out.push('\n');
+            indent(out, depth);
+        } else {
+            out.push_str(&key);
+        }
         out.push(':');
         value(out, v, depth + 2);
     }

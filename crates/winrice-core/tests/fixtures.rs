@@ -268,6 +268,11 @@ fn every_output_round_trips() {
         .collect::<Vec<_>>();
     for (name, report) in &reports {
         for c in &report.components {
+            // A rejected component has no outputs, any other has both.
+            let rejected = serde_json::to_value(c.verdict).unwrap() == "rejected";
+            if c.outputs.is_some() == rejected && c.slot == "yasb" {
+                failures.push(format!("{name} {}: outputs and verdict disagree", c.id));
+            }
             let Some(o) = &c.outputs else { continue };
             for (variant, text) in [("with", &o.config_with), ("without", &o.config_without)] {
                 checked += 1;
