@@ -220,6 +220,10 @@ fn css_block(
 ) -> Result<(), ()> {
     use cssparser::Token;
     let mut space = false;
+    // At the start of a block or a top-level line, where whitespace says
+    // nothing. Decided by what was written, never by the last character of
+    // `out`, which may belong to an escape (PR 21 review finding 1).
+    let mut fresh = true;
     loop {
         let at = p.position();
         let Ok(token) = p.next_including_whitespace_and_comments() else {
@@ -230,11 +234,10 @@ fn css_block(
             space = true;
             continue;
         }
-        if std::mem::take(&mut space) && !out.is_empty() && !out.ends_with(['\n', '{', '(', '[']) {
-            out.push(' ');
-        }
-        // `a {`: one space before a block's brace.
-        if token == Token::CurlyBracketBlock && !out.is_empty() && !out.ends_with(['\n', ' ']) {
+        // `a {`: one space before a block's brace, too.
+        let spaced = std::mem::take(&mut space) || token == Token::CurlyBracketBlock;
+        let was_fresh = std::mem::replace(&mut fresh, false);
+        if spaced && !was_fresh {
             out.push(' ');
         }
         match &token {
@@ -278,11 +281,92 @@ fn css_block(
                 });
                 if top && token == Token::CurlyBracketBlock {
                     out.push('\n');
+                    fresh = true;
                 }
             }
-            Token::Semicolon if top => out.push_str(";\n"),
+            Token::Semicolon if top => {
+                out.push_str(";\n");
+                fresh = true;
+            }
             _ => out.push_str(plain(p.slice_from(at))?),
         }
+    }
+}
+
+/// The tokens of a model, nested blocks inline, with a run of whitespace
+/// as one entry and the whitespace `css` leaves out (at the start and end
+/// of a block, before `{`, after a top-level rule) left out: equal for a
+/// model and the model of its output when `css` changed nothing but
+/// whitespace that says nothing (PR 21 review finding 2).
+pub(super) fn css_tokens(model: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    tokens_of(&mut cssparser::Parser::new(model), true, &mut out);
+    out
+}
+
+fn tokens_of(p: &mut cssparser::Parser<'_>, top: bool, out: &mut Vec<String>) {
+    use cssparser::Token;
+    const SPACE: &str = " ";
+    let begin = out.len();
+    while let Ok(t) = p.next_including_whitespace_and_comments() {
+        let t = t.clone();
+        if matches!(t, Token::WhiteSpace(_)) {
+            if out.len() > begin && out.last().is_some_and(|l| l != SPACE) {
+                out.push(SPACE.to_owned());
+            }
+            continue;
+        }
+        if t == Token::CurlyBracketBlock
+            && out.last().is_some_and(|l| l == SPACE)
+            && out.len() > begin
+        {
+            out.pop();
+        }
+        let nested = matches!(
+            t,
+            Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock
+        );
+        let url = match &t {
+            Token::UnquotedUrl(u) => Some(u.to_string()),
+            Token::Function(n) if n.eq_ignore_ascii_case("url") => {
+                let mut target = None;
+                let _ = p.parse_nested_block(|q| {
+                    target = url_target(q);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                Some(target.unwrap_or_default())
+            }
+            _ => None,
+        };
+        if let Some(u) = url {
+            out.push(format!("url {u:?}"));
+            continue;
+        }
+        out.push(format!("{t:?}"));
+        if nested {
+            let _ = p.parse_nested_block(|q| {
+                tokens_of(q, false, out);
+                Ok::<(), cssparser::ParseError<()>>(())
+            });
+            out.push("end".to_owned());
+        }
+        if top && matches!(t, Token::CurlyBracketBlock | Token::Semicolon) {
+            out.push("line".to_owned());
+        }
+    }
+    if out.len() > begin && out.last().is_some_and(|l| l == SPACE) {
+        out.pop();
+    }
+    // A top-level line break replaces the whitespace after a rule.
+    let mut i = begin;
+    while i + 1 < out.len() {
+        if out[i] == "line" && out[i + 1] == SPACE {
+            out.remove(i + 1);
+        }
+        i += 1;
     }
 }
 

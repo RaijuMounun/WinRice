@@ -1266,3 +1266,60 @@ fn a_url_with_a_parenthesis_quote_or_space_is_refused() {
         );
     }
 }
+
+/// PR 21 review findings 1 and 2: whitespace after an escaped bracket is
+/// a combinator, and `\` before a line break must not become `\ `.
+#[test]
+fn escapes_keep_their_whitespace() {
+    assert_eq!(
+        output(".a\\( .b { color: red; }", false).as_deref(),
+        Some(".a\\( .b { color: red; }\n")
+    );
+    assert_eq!(
+        output(".a\\{ .b {c:d}", false).as_deref(),
+        Some(".a\\{ .b { c:d }\n")
+    );
+    assert_eq!(
+        output(".a { font-family: a\\( b; }", false).as_deref(),
+        Some(".a { font-family: a\\( b; }\n")
+    );
+    // The line break ends the escape; the space after it is a combinator.
+    assert_eq!(
+        output(".a\\31\n .b {c:d}", false).as_deref(),
+        Some(".a\\31\n .b { c:d }\n")
+    );
+    for css in [".a\\\n.b { color: red; }", "a{b:rgb(1\\\n)}"] {
+        assert_eq!(run(css), ["L5-011@1:1 problem=output"], "{css:?}");
+    }
+}
+
+/// PR 21 review finding 3: the output stays within `styles.css`'s limit.
+#[test]
+fn an_output_over_the_size_limit_is_refused() {
+    let css = |n: usize| {
+        format!(
+            ":root{{--a:{};}}{}",
+            "x".repeat(1000),
+            "b:var(--a);".repeat(n)
+        )
+    };
+    let fits = css(900);
+    assert!(output(&fits, false).is_some_and(|o| o.len() < crate::pack::files::MAX_STYLES));
+    let big = css(1100);
+    let hits = run(&big);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].starts_with("L1-007@1:1"), "{hits:?}");
+}
+
+/// PR 21 review test gaps: back-to-back removals, and `URL(` in any case.
+#[test]
+fn removals_and_url_case() {
+    assert_eq!(
+        output(".a{x:var(--a);y:var(--b);z:1}", false).as_deref(),
+        Some(".a { z:1 }\n")
+    );
+    assert_eq!(
+        run("a{font-family:\"URL(x)\"}"),
+        ["L5-011@1:1 problem=output"]
+    );
+}

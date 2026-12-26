@@ -146,6 +146,16 @@ pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
             raw.push(Raw::new("L5-011", 0, problem("output")));
             None
         }
+        // Variables can make the output far larger than the file; it is
+        // held to the file's own limit (PR 21 review finding 3).
+        Some(Some(o)) if o.len() > super::files::MAX_STYLES => {
+            let args = vec![
+                ("bytes", o.len().to_string()),
+                ("max", super::files::MAX_STYLES.to_string()),
+            ];
+            raw.push(Raw::new("L1-007", 0, args));
+            None
+        }
         o => o.flatten(),
     };
     Checked {
@@ -164,7 +174,8 @@ fn canonical(m: &Model, colors: bool, pack: &Pack<'_>) -> Option<String> {
     let (_, raw, unlisted, again) = read(plain.as_bytes(), colors, pack);
     let again = again.filter(|_| raw.is_empty() && !unlisted)?;
     let twice = super::canon::css(&again.text, again.imported, super::canon::Urls::Relative)?;
-    if twice != plain {
+    let same = super::canon::css_tokens(&m.text) == super::canon::css_tokens(&again.text);
+    if twice != plain || !same {
         return None;
     }
     super::canon::css(&m.text, m.imported, super::canon::Urls::Template)

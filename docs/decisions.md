@@ -46,6 +46,10 @@ Reversible details within spec 004 §7.2 and §7.3; listed in the PR for the use
   - The writer also refuses `url(` or `${` outside a `url()` target. YASB's `_resolve_urls` regex reads inside strings, and spec 005's rendering would read a placeholder there.
   - The gallery run (73 themes) gives no `problem=output`.
 - **L5-006 also refuses** parentheses, `'` and whitespace in a target. YASB's `url\(([\"']?)([^)]+?)\1\)` would cut `url("a)b.png")` short and resolve the cut path. No gallery theme uses these characters.
+- **PR 21 review fixes (red test first):**
+  - Whitespace is dropped only at the start of a block or a line, which a flag tracks; the last character written may belong to an escape (`.a\( .b`).
+  - The self-check also compares the token streams of the model and of the output's model, ignoring only the whitespace the writer leaves out. So a writer change of meaning is caught: `\` before a line break would have become an escaped space.
+  - The output is held to the 1 MiB `styles.css` limit (L1-007), as PR 20 did for YAML.
 - **For 7e:**
   - Rendering must refuse a folder path that holds `//`, `/*`, a quote or a parenthesis, or a backslash left after the slash rewrite. YASB strips `//…` to the end of the line, so a UNC path would break.
   - YASB's `-qproperty-` and `#RRGGBBAA` regexes can also fire inside strings. §7.2 leaves them to YASB, and step 8's differential harness covers them.
