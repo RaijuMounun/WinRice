@@ -1388,6 +1388,9 @@ fn token_streams_keep_only_whitespace_that_says_something() {
         Item::Open("Function(\"f\")".to_owned(), false),
     ];
     assert!(css_tokens("a{x:(1) f(2)}").windows(3).any(|w| w == window));
+    // A `;` inside a block doesn't end a line: the space after it stays.
+    let window = [t("Semicolon"), Item::Space, t("Ident(\"d\")")];
+    assert!(css_tokens("a{b:c; d:e}").windows(3).any(|w| w == window));
     assert_eq!(
         css_tokens("url(a) url( \"a\" )")[0],
         css_tokens("url(\"a\")")[0]
