@@ -23,6 +23,18 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-26: M2 step 7e, rendering and `--emit`
+
+Reversible details within spec 004 §7.4 and §11; listed in the PR for the user to check.
+- **`pack::render(outputs, me, folder)`** replaces each `${COMPONENT}` and `${COMPONENT:<id>}` with the folder `folder(id)` gives.
+  - The folder is written with forward slashes, escaped as a YAML string in the configs and as-is in `styles.css`.
+  - A placeholder that isn't one, or an id with no folder, is an error.
+  - Spec 005 calls it with the materialized folders.
+- **Folders that are refused:** anything other than an absolute drive path, a trailing `/`, `//`, `/*`, a quote, a parenthesis, `$`, `#`, or a control character. YASB reads the rendered text with its regexes again: `//` strips to the end of the line, `url\(…\)` stops at `)`, and `#RRGGBBAA` rewrites. So a UNC state folder can't be used. Spaces and non-ASCII are allowed; a user name like `Şule` becomes `\u015E` in the YAML.
+- **For spec 005:** a placeholder in a command string is rendered as a bare path, so a folder with a space splits the command unless the pack quoted the token. L4-026 allows a placeholder after a quote. Spec 005 should decide whether to refuse such folders for components with commands, or to quote them.
+- **`--emit <dir>`** writes `<id>.with.config.yaml`, `<id>.without.config.yaml` and `<id>.styles.css` for each listed component, rendered with the stand-in `C:/WinRice/packs/<id>`. It uses the fixture file names, so an emitted folder diffs against a fixture's `expected/`. A rejected component writes nothing. Existing files with those names are overwritten.
+- **Catalogue check:** every fixture output renders with the stand-in, leaves no placeholder, and the rendered config still reads back.
+
 ## 2026-12-26: M2 step 7d, the canonical CSS
 
 Reversible details within spec 004 §7.2 and §7.3; listed in the PR for the user to check.

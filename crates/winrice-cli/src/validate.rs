@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use winrice_core::pack::{self, Context, Entry, EntryKind, PackTree, PackVerdict, Report, Verdict};
 
-pub fn run(dir: &Path, component: Option<&str>, json: bool) -> ExitCode {
+pub fn run(dir: &Path, component: Option<&str>, emit: Option<&Path>, json: bool) -> ExitCode {
     let tree = match read_tree(dir) {
         Ok(t) => t,
         Err(e) => {
@@ -39,11 +39,41 @@ pub fn run(dir: &Path, component: Option<&str>, json: bool) -> ExitCode {
     } else {
         print_text(dir, &report);
     }
+    if let Some(out) = emit
+        && let Err(e) = write_outputs(out, &report)
+    {
+        eprintln!("winrice: --emit: {e}");
+        return ExitCode::FAILURE;
+    }
     if valid(&report) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// `--emit` (spec 004 §11): each listed component's outputs, rendered with
+/// the stand-in root, as `<id>.with.config.yaml`, `<id>.without.config.yaml`
+/// and `<id>.styles.css`. A rejected component has none.
+fn write_outputs(dir: &Path, report: &Report) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let folder = |id: &str| Some(pack::stand_in(id));
+    for c in &report.components {
+        let Some(o) = &c.outputs else { continue };
+        let r = pack::render(o, &c.id, &folder).map_err(|e| format!("{}: {e}", c.id))?;
+        let files = [
+            ("with.config.yaml", Some(&r.config_with)),
+            ("without.config.yaml", Some(&r.config_without)),
+            ("styles.css", r.styles.as_ref()),
+        ];
+        for (name, text) in files {
+            if let Some(t) = text {
+                let path = dir.join(format!("{}.{name}", c.id));
+                std::fs::write(&path, t).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Exit 0 only when the pack and every component can be installed.

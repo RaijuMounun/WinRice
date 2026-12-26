@@ -149,7 +149,7 @@ fn float(f: f64) -> String {
 /// control characters, `\xXX` for the other ASCII ones (DEL and the C0
 /// controls), `\uXXXX` / `\UXXXXXXXX` for
 /// anything outside ASCII.
-fn quoted(s: &str) -> String {
+pub(super) fn quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

@@ -298,6 +298,26 @@ fn every_output_round_trips() {
         }
     }
     assert!(checked >= 50, "only {checked} outputs");
+    // Rendering (spec 004 §7.4) leaves no placeholder in either output.
+    let folder = |id: &str| Some(pack::stand_in(id));
+    for (name, report) in &reports {
+        for c in &report.components {
+            let Some(o) = &c.outputs else { continue };
+            match pack::render(o, &c.id, &folder) {
+                Ok(r) => {
+                    let texts = [&r.config_with, &r.config_without];
+                    let left = texts.iter().any(|t| t.contains("${COMPONENT"))
+                        || r.styles
+                            .as_deref()
+                            .is_some_and(|s| s.contains("${COMPONENT"));
+                    if left || pack::reread_config(&r.config_with).is_err() {
+                        failures.push(format!("{name} {}: rendered {r:?}", c.id));
+                    }
+                }
+                Err(e) => failures.push(format!("{name} {}: {e}", c.id)),
+            }
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

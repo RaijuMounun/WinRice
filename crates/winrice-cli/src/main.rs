@@ -44,6 +44,10 @@ enum Command {
         /// Report only this component (pack-level rules still run).
         #[arg(long)]
         component: Option<String>,
+        /// Write each component's canonical outputs here, rendered with the
+        /// stand-in root `C:/WinRice/packs/<component>`.
+        #[arg(long)]
+        emit: Option<PathBuf>,
     },
     /// Plan the change to a desired-state file; prints the plan id and hash.
     Plan { desired: PathBuf },
@@ -75,8 +79,13 @@ enum Command {
 #[cfg(not(windows))]
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if let Command::Validate { pack, component } = &cli.command {
-        return validate::run(pack, component.as_deref(), cli.json);
+    if let Command::Validate {
+        pack,
+        component,
+        emit,
+    } = &cli.command
+    {
+        return validate::run(pack, component.as_deref(), emit.as_deref(), cli.json);
     }
     eprintln!("winrice: the engine CLI runs on Windows only");
     ExitCode::FAILURE
@@ -85,8 +94,13 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if let Command::Validate { pack, component } = &cli.command {
-        return validate::run(pack, component.as_deref(), cli.json);
+    if let Command::Validate {
+        pack,
+        component,
+        emit,
+    } = &cli.command
+    {
+        return validate::run(pack, component.as_deref(), emit.as_deref(), cli.json);
     }
     match app::run(&cli) {
         Ok(code) => code,
