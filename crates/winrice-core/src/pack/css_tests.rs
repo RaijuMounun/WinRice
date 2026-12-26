@@ -1187,3 +1187,9 @@ fn transitions_last_at_most_a_second() {
         ["L6-004@1:35 ms=3000"]
     );
 }
+
+/// PR 19 review finding 2: times are shown without float noise.
+#[test]
+fn a_transition_time_is_shown_as_written() {
+    assert_eq!(run("a{transition: color 1.1s}"), ["L6-004@1:21 ms=1100"]);
+}

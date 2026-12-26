@@ -1,0 +1,13 @@
+bars:
+  main:
+    widgets:
+      left: ["g", "g", "g", "g", "g", "g", "g", "g", "g", "g"]
+widgets:
+  c:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  g:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["c", "c", "c", "c", "c", "c", "c", "c", "c", "c", "c", "c"]

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 /// L6-001.
 const MAX_BARS: usize = 8;
-/// L6-002.
+/// L6-002: entries of `widgets`, and widgets YASB builds from the bars.
 const MAX_WIDGETS: usize = 128;
 /// L6-002: groupers inside groupers, the outermost counted.
 const MAX_GROUPER_DEPTH: usize = 4;
@@ -27,8 +27,9 @@ const CUSTOM: &str = "yasb.custom.CustomWidget";
 /// L6-005: widget types whose `update_interval` is in milliseconds. The
 /// schema doesn't say; YASB 2.0.9's source does: these hand the value to a
 /// `QTimer` as it is (`super().__init__(config.update_interval)`,
-/// `timer.setInterval`) or to a worker with millisecond bounds in the
-/// schema (CPU, memory, GPU: minimum 1,000 or 2,000, maximum 60,000).
+/// `timer.setInterval`) or to a worker that counts milliseconds (CPU,
+/// memory, GPU: `services/*/..._api.py`, `sleep_ms = self._update_interval
+/// - elapsed_ms`).
 const MILLISECONDS: [&str; 8] = [
     "yasb.battery.BatteryWidget",
     "yasb.clock.ClockWidget",
@@ -114,7 +115,21 @@ pub fn check(root: &Node) -> Vec<Hit> {
         return Vec::new();
     };
     let mut hits = Vec::new();
+    let all = map(get(top, "widgets"));
     if let Some(bars) = get(top, "bars") {
+        let built = instances(map(Some(bars)), all);
+        if built > MAX_WIDGETS as u64 {
+            hits.push(hit(
+                "L6-002",
+                Severity::Error,
+                bars,
+                "bars",
+                vec![
+                    ("problem", "instances".to_owned()),
+                    ("count", built.to_string()),
+                ],
+            ));
+        }
         let bars_map = map(Some(bars));
         if bars_map.len() > MAX_BARS {
             hits.push(hit(
@@ -190,6 +205,16 @@ fn interval(name: &str, w: &Node) -> Option<Hit> {
         )
     } else if ty == CUSTOM {
         let exec = map(get(options, "exec_options"));
+        // A command that runs once starts no timer (PR 19 review finding 3).
+        if matches!(
+            get(exec, "run_once"),
+            Some(Node {
+                value: Value::Bool(true),
+                ..
+            })
+        ) {
+            return None;
+        }
         (
             "exec_options.run_interval",
             get(exec, "run_interval")?,
@@ -226,17 +251,61 @@ fn members(w: &Node) -> Vec<&str> {
     }
 }
 
-/// The grouper with the most groupers nested in it (itself counted), first
-/// in file order on a tie. L3-003 has refused cycles; one found anyway
-/// counts as no nesting, so this always ends. Iterative, so a long chain
-/// needs no stack.
-fn deepest_grouper(all: &[(String, Node)]) -> Option<(&str, usize)> {
+/// The widgets YASB builds from the bars: one per name in a bar's lists,
+/// and a grouper builds its members again each time (PR 19 review finding
+/// 1). Saturates instead of overflowing; iterative and memoized, so a long
+/// chain or a wide fan-out stays cheap.
+fn instances(bars: &[(String, Node)], all: &[(String, Node)]) -> u64 {
+    let (index, groupers) = graph(all);
+    let mut count = vec![0u64; all.len()];
+    let mut busy = vec![false; all.len()];
+    for start in 0..all.len() {
+        if count[start] != 0 {
+            continue;
+        }
+        busy[start] = true;
+        let mut stack = vec![(start, 0usize)];
+        while let Some(top) = stack.last_mut() {
+            let (g, next) = *top;
+            let kids = groupers[g].as_deref().unwrap_or(&[]);
+            if let Some(&k) = kids.get(next) {
+                top.1 += 1;
+                if count[k] == 0 && !busy[k] {
+                    busy[k] = true;
+                    stack.push((k, 0));
+                }
+                continue;
+            }
+            // A member on a cycle (L3-003 refused those) adds nothing.
+            count[g] = kids.iter().fold(1, |n, &k| n.saturating_add(count[k]));
+            busy[g] = false;
+            stack.pop();
+        }
+    }
+    let mut total = 0u64;
+    for (_, bar) in bars {
+        for (_, list) in map(get(map(Some(bar)), "widgets")) {
+            let Value::Seq(names) = &list.value else {
+                continue;
+            };
+            for n in names.iter().filter_map(|n| text(Some(n))) {
+                let one = index.get(n).map_or(1, |&i| count[i]);
+                total = total.saturating_add(one);
+            }
+        }
+    }
+    total
+}
+
+/// The widgets' index by name, and for each grouper the indexes of its
+/// members that exist.
+fn graph(all: &[(String, Node)]) -> (HashMap<&str, usize>, Vec<Option<Vec<usize>>>) {
     let index: HashMap<&str, usize> = all
         .iter()
         .enumerate()
         .map(|(i, (k, _))| (k.as_str(), i))
         .collect();
-    let groupers: Vec<Option<Vec<usize>>> = all
+    let groupers = all
         .iter()
         .map(|(_, w)| {
             let entry = map(Some(w));
@@ -248,6 +317,15 @@ fn deepest_grouper(all: &[(String, Node)]) -> Option<(&str, usize)> {
             })
         })
         .collect();
+    (index, groupers)
+}
+
+/// The grouper with the most groupers nested in it (itself counted), first
+/// in file order on a tie. L3-003 has refused cycles; one found anyway
+/// counts as no nesting, so this always ends. Iterative, so a long chain
+/// needs no stack.
+fn deepest_grouper(all: &[(String, Node)]) -> Option<(&str, usize)> {
+    let (_, groupers) = graph(all);
     // 0: not yet seen; usize::MAX: being computed.
     let mut depth = vec![0usize; all.len()];
     for start in 0..all.len() {

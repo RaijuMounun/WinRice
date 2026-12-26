@@ -237,3 +237,58 @@ fn every_update_interval_has_a_unit() {
     tables.sort();
     assert_eq!(found, tables);
 }
+
+/// PR 19 review findings.
+#[test]
+fn review_of_step_7b() {
+    // 1: YASB builds a widget for every reference, so a grouper used many
+    // times counts many times.
+    let mut src = String::from(
+        "bars:\n  main:\n    widgets:\n      left: [\"g\", \"g\", \"g\"]\nwidgets:\n  c:\n    type: \"yasb.clock.ClockWidget\"\n  g:\n    type: \"yasb.grouper.GrouperWidget\"\n    options:\n      widgets: [",
+    );
+    src.push_str(&vec!["\"c\""; 42].join(", "));
+    src.push_str("]\n");
+    // 3 × (1 grouper + 42 clocks) = 129.
+    assert_eq!(run(&src), ["L6-002E@2:3 bars problem=instances count=129"]);
+    let src = src.replacen("\"g\", \"g\", \"g\"", "\"g\", \"g\"", 1);
+    assert_eq!(run(&src), Vec::<String>::new());
+    // Huge expansions saturate instead of overflowing.
+    let mut src = String::from(
+        "bars:\n  main:\n    widgets:\n      left: [\"g0\"]\n      right: [\"c\"]\nwidgets:\n  c:\n    type: \"yasb.clock.ClockWidget\"\n",
+    );
+    for i in 0..4 {
+        let inner = if i < 3 {
+            format!("g{}", i + 1)
+        } else {
+            "c".to_owned()
+        };
+        let list = vec![format!("\"{inner}\""); 200].join(", ");
+        src.push_str(&format!(
+            "  g{i}:\n    type: \"yasb.grouper.GrouperWidget\"\n    options:\n      widgets: [{list}]\n"
+        ));
+    }
+    let hits = run(&src);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].starts_with("L6-002E@2:3 bars problem=instances count="));
+    // 3: a command that runs once repeats nothing.
+    let once = widget(
+        "yasb.custom.CustomWidget",
+        "      exec_options:\n        run_once: true\n        run_interval: 5000\n",
+    );
+    assert_eq!(run(&once), Vec::<String>::new());
+    let again = once.replace("run_once: true", "run_once: false");
+    assert_eq!(run(&again).len(), 1);
+}
+
+/// Each type's unit, one case per type (review note on PR 19).
+#[test]
+fn each_type_has_its_unit() {
+    for ty in MILLISECONDS {
+        let src = widget(ty, "      update_interval: 500\n");
+        assert_eq!(run(&src).len(), 1, "{ty}");
+    }
+    for ty in SECONDS {
+        let src = widget(ty, "      update_interval: 500\n");
+        assert_eq!(run(&src), Vec::<String>::new(), "{ty}");
+    }
+}

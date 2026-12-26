@@ -31,7 +31,13 @@ Reversible details within spec 004 §5.8; listed in the PR for the user to check
 - **L6-002 grouper nesting** counts the outermost grouper as 1, so 4 groupers inside each other pass and 5 fail; one finding, at the deepest grouper. Widget instances are the entries of `widgets`, used or not.
 - **L6-004** reads `transition-duration` (every time) and `transition` (the first time of each comma-separated item; the second is the delay), units `ms` and `s` in any case, after `var()` substitution. It runs inside L5's walk and shares its findings cap.
 - **L6 on the config runs when L3 passed**, before L4, on the tree after DP.
-- **Gallery:** the 73 themes give one L6 finding: a `CustomWidget` `run_interval` of 3,000 ms (warning). No L6 error.
+- **Gallery:** the 73 themes give one L6 finding: a `CustomWidget` `run_interval` of 3,000 ms (warning). No L6 error, before or after the review fixes.
+- **PR 19 review (Sonnet, 1 important, 3 nits, all fixed with a failing test first):**
+  - L6-002 also counts the widgets YASB builds from the bars. YASB builds one per reference (`widget_builder.py`, `grouper.py`), so a grouper reused 200 times at each of 4 levels passed with 5 entries, though it builds 200^5 widgets. The count saturates. Spec 004 §5.8 now says what "widget instances" counts.
+  - A transition time is scaled in f32 (`1.1s` reads as 1100).
+  - `run_once: true` gets no L6-005 warning.
+  - The CPU, memory and GPU workers are in the source copy (`services/*/..._api.py`) and count milliseconds; the earlier note that they weren't there was wrong.
+  - A test now checks each type's unit one by one.
 
 ## 2026-12-26: M2 step 7 starts; `:root` blocks follow YASB
 

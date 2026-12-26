@@ -1341,11 +1341,12 @@ fn time_ms(token: &Token<'_>) -> Option<f64> {
     let Token::Dimension { value, unit, .. } = token else {
         return None;
     };
-    let v = f64::from(*value);
+    // Scaled in f32, the token's own precision, so `1.1s` is 1100 and not
+    // 1100.000023841858 (PR 19 review finding 2).
     if unit.eq_ignore_ascii_case("ms") {
-        Some(v)
+        Some(f64::from(*value))
     } else if unit.eq_ignore_ascii_case("s") {
-        Some(v * 1000.0)
+        Some(f64::from(*value * 1000.0))
     } else {
         None
     }
