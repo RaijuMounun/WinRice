@@ -292,3 +292,31 @@ fn each_type_has_its_unit() {
         assert_eq!(run(&src), Vec::<String>::new(), "{ty}");
     }
 }
+
+/// The instance count's boundary, and the walk's order and bound.
+#[test]
+fn built_instances_stop_at_128() {
+    let src = |n: usize| {
+        format!(
+            "bars:\n  main:\n    widgets:\n      left: [{}]\nwidgets:\n  c:\n    type: \"yasb.clock.ClockWidget\"\n",
+            vec!["\"c\""; n].join(", ")
+        )
+    };
+    assert_eq!(run(&src(MAX_WIDGETS)), Vec::<String>::new());
+    assert_eq!(
+        run(&src(MAX_WIDGETS + 1)),
+        ["L6-002E@2:3 bars problem=instances count=129"]
+    );
+    // An unknown name counts one; a non-list is skipped.
+    let unknown = src(MAX_WIDGETS).replacen("\"c\"", "\"nope\", \"c\"", 1);
+    assert_eq!(run(&unknown).len(), 1);
+    // Members come before their grouper; groupers only.
+    let g = |m: Vec<usize>| Some(m);
+    assert_eq!(
+        post_order(&[g(vec![1, 2]), g(vec![2]), None, g(vec![])]),
+        [1, 0, 3]
+    );
+    assert_eq!(post_order(&[None, g(vec![0])]), [1]);
+    // A cycle ends, every grouper once.
+    assert_eq!(post_order(&[g(vec![1]), g(vec![0])]), [1, 0]);
+}

@@ -253,34 +253,13 @@ fn members(w: &Node) -> Vec<&str> {
 
 /// The widgets YASB builds from the bars: one per name in a bar's lists,
 /// and a grouper builds its members again each time (PR 19 review finding
-/// 1). Saturates instead of overflowing; iterative and memoized, so a long
-/// chain or a wide fan-out stays cheap.
+/// 1). Saturates instead of overflowing.
 fn instances(bars: &[(String, Node)], all: &[(String, Node)]) -> u64 {
     let (index, groupers) = graph(all);
-    let mut count = vec![0u64; all.len()];
-    let mut busy = vec![false; all.len()];
-    for start in 0..all.len() {
-        if count[start] != 0 {
-            continue;
-        }
-        busy[start] = true;
-        let mut stack = vec![(start, 0usize)];
-        while let Some(top) = stack.last_mut() {
-            let (g, next) = *top;
-            let kids = groupers[g].as_deref().unwrap_or(&[]);
-            if let Some(&k) = kids.get(next) {
-                top.1 += 1;
-                if count[k] == 0 && !busy[k] {
-                    busy[k] = true;
-                    stack.push((k, 0));
-                }
-                continue;
-            }
-            // A member on a cycle (L3-003 refused those) adds nothing.
-            count[g] = kids.iter().fold(1, |n, &k| n.saturating_add(count[k]));
-            busy[g] = false;
-            stack.pop();
-        }
+    let mut count = vec![1u64; all.len()];
+    for g in post_order(&groupers) {
+        let kids = groupers[g].as_deref().unwrap_or(&[]);
+        count[g] = kids.iter().fold(1, |n, &k| n.saturating_add(count[k]));
     }
     let mut total = 0u64;
     for (_, bar) in bars {
@@ -320,40 +299,50 @@ fn graph(all: &[(String, Node)]) -> (HashMap<&str, usize>, Vec<Option<Vec<usize>
     (index, groupers)
 }
 
-/// The grouper with the most groupers nested in it (itself counted), first
-/// in file order on a tie. L3-003 has refused cycles; one found anyway
-/// counts as no nesting, so this always ends. Iterative, so a long chain
-/// needs no stack.
-fn deepest_grouper(all: &[(String, Node)]) -> Option<(&str, usize)> {
-    let (_, groupers) = graph(all);
-    // 0: not yet seen; usize::MAX: being computed.
-    let mut depth = vec![0usize; all.len()];
-    for start in 0..all.len() {
-        if groupers[start].is_none() || depth[start] != 0 {
+/// The groupers in an order where each comes after the groupers it holds,
+/// so a value built from the members is ready when its grouper's turn
+/// comes. A member on a cycle (L3-003 refused those) may come later.
+/// Iterative, so a long chain needs no stack; each grouper enters the
+/// stack once, so it always ends.
+fn post_order(groupers: &[Option<Vec<usize>>]) -> Vec<usize> {
+    let count = groupers.iter().flatten().count();
+    let mut seen = vec![false; groupers.len()];
+    let mut order = Vec::with_capacity(count);
+    for (start, kids) in groupers.iter().enumerate() {
+        let Some(kids) = kids else {
+            continue;
+        };
+        if seen[start] {
             continue;
         }
-        let mut stack = vec![(start, 0usize)];
-        depth[start] = usize::MAX;
-        while let Some(top) = stack.last_mut() {
-            let (g, next) = *top;
-            let kids = groupers[g].as_deref().unwrap_or(&[]);
-            if let Some(&k) = kids.get(next) {
-                top.1 += 1;
-                if groupers[k].is_some() && depth[k] == 0 {
-                    depth[k] = usize::MAX;
-                    stack.push((k, 0));
+        seen[start] = true;
+        let mut stack = vec![(start, kids.iter())];
+        while let Some((g, kids)) = stack.last_mut() {
+            if let Some(&k) = kids.next() {
+                if let Some(m) = &groupers[k]
+                    && !seen[k]
+                {
+                    seen[k] = true;
+                    stack.push((k, m.iter()));
+                    debug_assert!(stack.len() <= count, "a grouper entered twice");
                 }
                 continue;
             }
-            let below = kids
-                .iter()
-                .filter(|&&k| groupers[k].is_some() && depth[k] != usize::MAX)
-                .map(|&k| depth[k])
-                .max()
-                .unwrap_or(0);
-            depth[g] = below + 1;
+            order.push(*g);
             stack.pop();
         }
+    }
+    order
+}
+
+/// The grouper with the most groupers nested in it (itself counted), first
+/// in file order on a tie.
+fn deepest_grouper(all: &[(String, Node)]) -> Option<(&str, usize)> {
+    let (_, groupers) = graph(all);
+    let mut depth = vec![0usize; all.len()];
+    for g in post_order(&groupers) {
+        let kids = groupers[g].as_deref().unwrap_or(&[]);
+        depth[g] = 1 + kids.iter().map(|&k| depth[k]).max().unwrap_or(0);
     }
     let mut best: Option<(&str, usize)> = None;
     for (i, (k, _)) in all.iter().enumerate() {
