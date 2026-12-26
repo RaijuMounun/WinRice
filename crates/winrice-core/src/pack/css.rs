@@ -697,10 +697,9 @@ fn not_variables(t: &Text, found: &mut Found) {
             let lead = spaces(part);
             let decl = part.trim_matches(py_space);
             let ended = p + part.len() < close;
-            if !decl.is_empty()
-                && !is_definition(&part[lead..], ended)
-                && t.from[p + lead] == Origin::Source
-            {
+            // The colours stand-in holds only variables, so every part
+            // found here is the pack's own.
+            if !decl.is_empty() && !is_definition(&part[lead..], ended) {
                 found.push(
                     "L5-014",
                     t.offset(p + lead),
