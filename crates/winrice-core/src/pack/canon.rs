@@ -196,9 +196,10 @@ pub(super) enum Urls {
 /// value (so an icon is the character itself, not an escape), a run of
 /// whitespace as one space, one top-level rule per line, `url()` as
 /// `url("…")`, and the `yasb_colors.css` import first when it is kept.
-/// `None` when the model holds something the output must not: a comment,
-/// a bad token, or `url(` or `${` outside a `url()` target, which YASB's
-/// URL rewrite or spec 005's rendering would read.
+/// `None` when the model holds `url(` or `${` outside a `url()`
+/// target, which YASB's URL rewrite or spec 005's rendering would read.
+/// (A comment or a bad token can't be in a checked model: L5-005 and
+/// L5-011 refuse them, and the self-check would see one.)
 pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
     let mut out = String::new();
     if import {
@@ -241,7 +242,6 @@ fn css_block(
             out.push(' ');
         }
         match &token {
-            Token::Comment(_) | Token::BadUrl(_) | Token::BadString(_) => return Err(()),
             Token::UnquotedUrl(u) => url(u, urls, out),
             Token::Function(name) if name.eq_ignore_ascii_case("url") => {
                 let mut target = None;
@@ -293,94 +293,85 @@ fn css_block(
     }
 }
 
-/// The tokens of a model, nested blocks inline, with a run of whitespace
-/// as one entry and the whitespace `css` leaves out (at the start and end
-/// of a block, before `{`, after a top-level rule) left out: equal for a
-/// model and the model of its output when `css` changed nothing but
-/// whitespace that says nothing (PR 21 review finding 2).
-pub(super) fn css_tokens(model: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    tokens_of(&mut cssparser::Parser::new(model), true, &mut out);
-    out
+/// One entry of `css_tokens`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Item {
+    Space,
+    /// A function or bracket that opens a block; `true` for `{`.
+    Open(String, bool),
+    Close,
+    /// The end of a top-level rule.
+    Line,
+    Token(String),
 }
 
-fn tokens_of(p: &mut cssparser::Parser<'_>, top: bool, out: &mut Vec<String>) {
+/// The tokens of a model, nested blocks inline, keeping a run of
+/// whitespace only where `css` keeps it: after a token or a closed block,
+/// before a token or a block that isn't `{`. Equal for a model and the
+/// model of its output when `css` changed nothing but whitespace that
+/// says nothing (PR 21 review finding 2).
+pub(super) fn css_tokens(model: &str) -> Vec<Item> {
+    let mut flat = Vec::new();
+    tokens_of(&mut cssparser::Parser::new(model), true, &mut flat);
+    let keep = |prev: Option<&Item>, next: Option<&Item>| {
+        matches!(prev, Some(Item::Token(_) | Item::Close))
+            && matches!(next, Some(Item::Token(_) | Item::Open(_, false)))
+    };
+    let kept: Vec<bool> = (0..flat.len())
+        .map(|k| {
+            flat[k] != Item::Space || keep(k.checked_sub(1).map(|p| &flat[p]), flat.get(k + 1))
+        })
+        .collect();
+    flat.into_iter()
+        .zip(kept)
+        .filter_map(|(i, k)| k.then_some(i))
+        .collect()
+}
+
+fn tokens_of(p: &mut cssparser::Parser<'_>, top: bool, out: &mut Vec<Item>) {
     use cssparser::Token;
-    const SPACE: &str = " ";
-    let begin = out.len();
     while let Ok(t) = p.next_including_whitespace_and_comments() {
         let t = t.clone();
-        if matches!(t, Token::WhiteSpace(_)) {
-            if out.len() > begin && out.last().is_some_and(|l| l != SPACE) {
-                out.push(SPACE.to_owned());
-            }
-            continue;
-        }
-        if t == Token::CurlyBracketBlock
-            && out.last().is_some_and(|l| l == SPACE)
-            && out.len() > begin
-        {
-            out.pop();
-        }
-        let nested = matches!(
-            t,
-            Token::Function(_)
-                | Token::ParenthesisBlock
-                | Token::SquareBracketBlock
-                | Token::CurlyBracketBlock
-        );
-        let url = match &t {
-            Token::UnquotedUrl(u) => Some(u.to_string()),
+        match &t {
+            Token::WhiteSpace(_) => out.push(Item::Space),
+            Token::UnquotedUrl(u) => out.push(Item::Token(format!("url {u}"))),
             Token::Function(n) if n.eq_ignore_ascii_case("url") => {
                 let mut target = None;
                 let _ = p.parse_nested_block(|q| {
                     target = url_target(q);
                     Ok::<(), cssparser::ParseError<()>>(())
                 });
-                Some(target.unwrap_or_default())
+                out.push(Item::Token(format!("url {}", target.unwrap_or_default())));
             }
-            _ => None,
-        };
-        if let Some(u) = url {
-            out.push(format!("url {u:?}"));
-            continue;
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                out.push(Item::Open(format!("{t:?}"), t == Token::CurlyBracketBlock));
+                let _ = p.parse_nested_block(|q| {
+                    tokens_of(q, false, out);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                out.push(Item::Close);
+                if top && t == Token::CurlyBracketBlock {
+                    out.push(Item::Line);
+                }
+            }
+            Token::Semicolon if top => {
+                out.push(Item::Token(";".to_owned()));
+                out.push(Item::Line);
+            }
+            _ => out.push(Item::Token(format!("{t:?}"))),
         }
-        out.push(format!("{t:?}"));
-        if nested {
-            let _ = p.parse_nested_block(|q| {
-                tokens_of(q, false, out);
-                Ok::<(), cssparser::ParseError<()>>(())
-            });
-            out.push("end".to_owned());
-        }
-        if top && matches!(t, Token::CurlyBracketBlock | Token::Semicolon) {
-            out.push("line".to_owned());
-        }
-    }
-    if out.len() > begin && out.last().is_some_and(|l| l == SPACE) {
-        out.pop();
-    }
-    // A top-level line break replaces the whitespace after a rule.
-    let mut i = begin;
-    while i + 1 < out.len() {
-        if out[i] == "line" && out[i + 1] == SPACE {
-            out.remove(i + 1);
-        }
-        i += 1;
     }
 }
 
-/// The one quoted string of `url("…")`, whitespace aside.
+/// The quoted string of a `url("…")` L5-006 accepted.
 fn url_target(q: &mut cssparser::Parser<'_>) -> Option<String> {
-    let mut target = None;
-    while let Ok(t) = q.next_including_whitespace_and_comments() {
-        match t {
-            cssparser::Token::WhiteSpace(_) => {}
-            cssparser::Token::QuotedString(s) if target.is_none() => target = Some(s.to_string()),
-            _ => return None,
-        }
+    match q.next() {
+        Ok(cssparser::Token::QuotedString(s)) => Some(s.to_string()),
+        _ => None,
     }
-    target
 }
 
 /// Text that holds nothing YASB's `url()` rewrite or spec 005's

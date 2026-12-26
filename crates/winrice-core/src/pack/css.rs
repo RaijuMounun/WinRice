@@ -172,7 +172,14 @@ pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
 fn canonical(m: &Model, colors: bool, pack: &Pack<'_>) -> Option<String> {
     let plain = super::canon::css(&m.text, m.imported, super::canon::Urls::Relative)?;
     let (_, raw, unlisted, again) = read(plain.as_bytes(), colors, pack);
-    let again = again.filter(|_| raw.is_empty() && !unlisted)?;
+    // An error leaves no model; anything else L5 finds (a removal, a
+    // note) can't come out of a canonical text.
+    let again = again?;
+    debug_assert!(
+        raw.is_empty() && !unlisted,
+        "{:?}",
+        raw.iter().map(|r| r.rule).collect::<Vec<_>>()
+    );
     let twice = super::canon::css(&again.text, again.imported, super::canon::Urls::Relative)?;
     let same = super::canon::css_tokens(&m.text) == super::canon::css_tokens(&again.text);
     if twice != plain || !same {

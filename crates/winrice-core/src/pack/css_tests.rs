@@ -1323,3 +1323,73 @@ fn removals_and_url_case() {
         ["L5-011@1:1 problem=output"]
     );
 }
+
+/// Mutants the first run of PR 21's fixes kept alive.
+#[test]
+fn output_layout_edges() {
+    // A top-level `;` ends its line; a nested block stays on its line.
+    assert_eq!(output("a{};b{}", false).as_deref(), Some("a {}\n;\nb {}\n"));
+    assert_eq!(
+        output("a{b{c:d} e:f}", false).as_deref(),
+        Some("a { b { c:d } e:f }\n")
+    );
+    assert_eq!(
+        output("a{image:url( \"assets/icon.png\" )}", false).as_deref(),
+        Some("a { image:url(\"${COMPONENT}/assets/icon.png\") }\n")
+    );
+    // Only the token comparison sees this one: `\ 2` is an escape.
+    assert_eq!(run("a{b:rgb(1\\\n 2)}"), ["L5-011@1:1 problem=output"]);
+    // Exactly at `styles.css`'s limit is fine, one byte over is not.
+    let max = crate::pack::files::MAX_STYLES;
+    let css = |len: usize| {
+        format!(
+            ":root{{--a:{};}}{}",
+            "x".repeat(len),
+            "b:var(--a);".repeat(1024)
+        )
+    };
+    assert_eq!(output(&css(1020), false).map(|o| o.len()), Some(max));
+    let over = css(1021);
+    assert!(output(&over, false).is_none());
+    assert!(run(&over)[0].starts_with("L1-007"));
+}
+
+#[test]
+fn token_streams_keep_only_whitespace_that_says_something() {
+    use crate::pack::canon::{Item, css_tokens};
+    let t = |s: &str| Item::Token(s.to_owned());
+    assert_eq!(
+        css_tokens(" a b {  c : d } ; e(f g) "),
+        [
+            t("Ident(\"a\")"),
+            Item::Space,
+            t("Ident(\"b\")"),
+            Item::Open("CurlyBracketBlock".to_owned(), true),
+            t("Ident(\"c\")"),
+            Item::Space,
+            t("Colon"),
+            Item::Space,
+            t("Ident(\"d\")"),
+            Item::Close,
+            Item::Line,
+            t(";"),
+            Item::Line,
+            Item::Open("Function(\"e\")".to_owned(), false),
+            t("Ident(\"f\")"),
+            Item::Space,
+            t("Ident(\"g\")"),
+            Item::Close,
+        ]
+    );
+    // After a closed block, before a function: kept.
+    let window = [
+        Item::Close,
+        Item::Space,
+        Item::Open("Function(\"f\")".to_owned(), false),
+    ];
+    assert!(css_tokens("a{x:(1) f(2)}").windows(3).any(|w| w == window));
+    assert_eq!(
+        css_tokens("url(a) url( \"a\" )")[0],
+        css_tokens("url(\"a\")")[0]
+    );
+}
