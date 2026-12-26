@@ -1094,7 +1094,7 @@ fn an_unterminated_string_or_url_is_refused() {
         run("url(assets/icon.png\\)"),
         [
             "L5-005@1:1 problem=unterminated",
-            "L5-006@1:1 problem=not_image url=assets/icon.png)"
+            "L5-006@1:1 problem=bad_path url=assets/icon.png)"
         ]
     );
     assert_eq!(
@@ -1192,4 +1192,77 @@ fn transitions_last_at_most_a_second() {
 #[test]
 fn a_transition_time_is_shown_as_written() {
     assert_eq!(run("a{transition: color 1.1s}"), ["L6-004@1:21 ms=1100"]);
+}
+
+fn output(css: &str, colors: bool) -> Option<String> {
+    with(|p| check(css.as_bytes(), colors, p).output)
+}
+
+/// The output is written from what YASB hands Qt (spec 004 §7.2).
+#[test]
+fn the_output_is_the_processed_text() {
+    assert_eq!(
+        output(
+            "@import \"yasb_colors.css\";\n:root { --a: #111; --b: var(--yasb-accent); }\n/* c */ a  {\n  color: var(--a) ;  border: var(--b);\n}\nb{x:var(--gone);y:1;z:var(--no)}\n",
+            true
+        )
+        .as_deref(),
+        Some(
+            "@import \"yasb_colors.css\";\na { color: #111 ; border: var(--yasb-accent); }\nb { y:1; }\n"
+        )
+    );
+    // Without the import a system name is the pack's own, and undefined.
+    assert_eq!(
+        output("a { color: var(--yasb-accent); }", true).as_deref(),
+        Some("a {}\n")
+    );
+    assert_eq!(output("", false).as_deref(), Some(""));
+    assert_eq!(output("a{}", false).as_deref(), Some("a {}\n"));
+    assert_eq!(
+        output("a{b:\"\\e000\"}", false).as_deref(),
+        Some("a { b:\"\u{E000}\" }\n")
+    );
+    assert_eq!(
+        output(
+            "a{image:url( assets/icon.png )} b{image:url('assets/sub/a.gif')}",
+            false
+        )
+        .as_deref(),
+        Some(
+            "a { image:url(\"${COMPONENT}/assets/icon.png\") }\nb { image:url(\"${COMPONENT}/assets/sub/a.gif\") }\n"
+        )
+    );
+    // An error leaves no output.
+    assert_eq!(output("a{b:url(other/x.png)}", false), None);
+}
+
+/// Text YASB or spec 005 would read again refuses the output (L5-011).
+#[test]
+fn an_output_that_would_be_read_again_is_refused() {
+    for css in [
+        "a{font-family:\"url(x)\"}",
+        "a{font-family:\"${COMPONENT}\"}",
+    ] {
+        assert_eq!(run(css), ["L5-011@1:1 problem=output"], "{css}");
+        assert_eq!(output(css, false), None, "{css}");
+    }
+}
+
+/// YASB's `url\(([\"']?)([^)]+?)\1\)` cuts a target with a parenthesis or
+/// misreads one with a quote; spaces are refused with them (step 7d).
+#[test]
+fn a_url_with_a_parenthesis_quote_or_space_is_refused() {
+    for target in [
+        "assets/a(1).png",
+        "assets/a)b.png",
+        "assets/it's.png",
+        "assets/a b.png",
+        "assets/a\u{A0}b.png",
+    ] {
+        assert_eq!(
+            run(&format!("a{{image:url(\"{target}\")}}")),
+            [format!("L5-006@1:9 problem=bad_path url={target}")],
+            "{target}"
+        );
+    }
 }

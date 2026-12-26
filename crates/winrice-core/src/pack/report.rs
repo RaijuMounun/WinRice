@@ -125,6 +125,9 @@ pub struct Outputs {
     pub config_with: String,
     /// `config.yaml` without commands (identical when there are none).
     pub config_without: String,
+    /// `styles.css`, the same for both variants (spec 004 §7.2); `None`
+    /// when the component has none.
+    pub styles: Option<String>,
 }
 
 /// What a command-list entry does (spec 004 §6.1).
@@ -244,6 +247,8 @@ pub struct Builder {
     pub commands: BTreeMap<String, Commands>,
     /// Canonical outputs per component id.
     pub outputs: BTreeMap<String, Outputs>,
+    /// Canonical `styles.css` per component id.
+    pub styles: BTreeMap<String, String>,
     /// Components rejected by an error that isn't listed (past a layer's
     /// cap, spec 004 §5.7).
     pub rejected: BTreeSet<String>,
@@ -298,7 +303,10 @@ impl Builder {
                         outputs: if verdict == Verdict::Rejected {
                             None
                         } else {
-                            self.outputs.remove(&c.id)
+                            self.outputs.remove(&c.id).map(|mut o| {
+                                o.styles = self.styles.remove(&c.id);
+                                o
+                            })
                         },
                     }
                 })

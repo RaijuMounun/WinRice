@@ -181,6 +181,145 @@ fn quoted(s: &str) -> String {
     out
 }
 
+/// How `css` writes `url()` targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Urls {
+    /// As the pack wrote them, relative to the component: what WinRice's
+    /// own front door reads back.
+    Relative,
+    /// `${COMPONENT}/<path>`, for spec 005 to render (spec 004 §7.4).
+    Template,
+}
+
+/// The canonical `styles.css` (spec 004 §7.2) of a checked model: the
+/// tokens as the model has them, a quoted string written again from its
+/// value (so an icon is the character itself, not an escape), a run of
+/// whitespace as one space, one top-level rule per line, `url()` as
+/// `url("…")`, and the `yasb_colors.css` import first when it is kept.
+/// `None` when the model holds something the output must not: a comment,
+/// a bad token, or `url(` or `${` outside a `url()` target, which YASB's
+/// URL rewrite or spec 005's rendering would read.
+pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
+    let mut out = String::new();
+    if import {
+        out.push_str("@import \"yasb_colors.css\";\n");
+    }
+    let mut p = cssparser::Parser::new(model);
+    css_block(&mut p, &mut out, true, urls).ok()?;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn css_block(
+    p: &mut cssparser::Parser<'_>,
+    out: &mut String,
+    top: bool,
+    urls: Urls,
+) -> Result<(), ()> {
+    use cssparser::Token;
+    let mut space = false;
+    loop {
+        let at = p.position();
+        let Ok(token) = p.next_including_whitespace_and_comments() else {
+            return Ok(());
+        };
+        let token = token.clone();
+        if matches!(token, Token::WhiteSpace(_)) {
+            space = true;
+            continue;
+        }
+        if std::mem::take(&mut space) && !out.is_empty() && !out.ends_with(['\n', '{', '(', '[']) {
+            out.push(' ');
+        }
+        // `a {`: one space before a block's brace.
+        if token == Token::CurlyBracketBlock && !out.is_empty() && !out.ends_with(['\n', ' ']) {
+            out.push(' ');
+        }
+        match &token {
+            Token::Comment(_) | Token::BadUrl(_) | Token::BadString(_) => return Err(()),
+            Token::UnquotedUrl(u) => url(u, urls, out),
+            Token::Function(name) if name.eq_ignore_ascii_case("url") => {
+                let mut target = None;
+                let _ = p.parse_nested_block(|q| {
+                    target = url_target(q);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                url(&target.ok_or(())?, urls, out);
+            }
+            Token::QuotedString(s) => {
+                let mut t = String::new();
+                cssparser::serialize_string(s, &mut t).map_err(|_| ())?;
+                out.push_str(plain(&t)?);
+            }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                out.push_str(plain(p.slice_from(at))?);
+                let open = out.len();
+                let mut inner = Ok(());
+                let _ = p.parse_nested_block(|q| {
+                    inner = css_block(q, out, false, urls);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                inner?;
+                // `{ a: b; }`: a space inside the braces of a block that has
+                // something in it.
+                if token == Token::CurlyBracketBlock && out.len() > open {
+                    out.insert(open, ' ');
+                    out.push(' ');
+                }
+                out.push(match token {
+                    Token::CurlyBracketBlock => '}',
+                    Token::SquareBracketBlock => ']',
+                    _ => ')',
+                });
+                if top && token == Token::CurlyBracketBlock {
+                    out.push('\n');
+                }
+            }
+            Token::Semicolon if top => out.push_str(";\n"),
+            _ => out.push_str(plain(p.slice_from(at))?),
+        }
+    }
+}
+
+/// The one quoted string of `url("…")`, whitespace aside.
+fn url_target(q: &mut cssparser::Parser<'_>) -> Option<String> {
+    let mut target = None;
+    while let Ok(t) = q.next_including_whitespace_and_comments() {
+        match t {
+            cssparser::Token::WhiteSpace(_) => {}
+            cssparser::Token::QuotedString(s) if target.is_none() => target = Some(s.to_string()),
+            _ => return None,
+        }
+    }
+    target
+}
+
+/// Text that holds nothing YASB's `url()` rewrite or spec 005's
+/// placeholders would read.
+fn plain(s: &str) -> Result<&str, ()> {
+    if s.to_ascii_lowercase().contains("url(") || s.contains("${") {
+        Err(())
+    } else {
+        Ok(s)
+    }
+}
+
+/// A target L5-006 accepted: relative, under `assets/`, with no quote,
+/// backslash, parenthesis or space.
+fn url(target: &str, urls: Urls, out: &mut String) {
+    out.push_str("url(\"");
+    if urls == Urls::Template {
+        out.push_str("${COMPONENT}/");
+    }
+    out.push_str(target);
+    out.push_str("\")");
+}
+
 #[cfg(test)]
 #[path = "canon_tests.rs"]
 mod tests;

@@ -140,6 +140,9 @@ fn style_layer(pack: &paths::Pack<'_>, root: &yaml::Node, out: &mut report::Buil
     if checked.unlisted_error {
         out.reject(&pack.me.id);
     }
+    if let Some(css) = checked.output {
+        out.styles.insert(pack.me.id.clone(), css);
+    }
     for h in checked.hits {
         let mut f = Finding::new(h.rule, h.severity)
             .component(&pack.me.id)
@@ -256,6 +259,7 @@ fn outputs(
     report::Outputs {
         config_with: write(with, "with"),
         config_without: write(without, "without"),
+        styles: None,
     }
 }
 

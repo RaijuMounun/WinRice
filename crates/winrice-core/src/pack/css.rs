@@ -122,28 +122,69 @@ pub(super) struct Checked {
     pub hits: Vec<Hit>,
     /// An `error` past the cap: not listed, but it still rejects.
     pub unlisted_error: bool,
+    /// The canonical `styles.css` template (spec 004 §7.2, §7.4), when
+    /// no error was found.
+    pub output: Option<String>,
+}
+
+/// The text YASB hands Qt, without the declarations L5-013 removes: what
+/// the canonical output is written from.
+#[derive(Debug)]
+struct Model {
+    text: String,
+    /// The `yasb_colors.css` import is kept.
+    imported: bool,
 }
 
 /// Checks a component's `styles.css`. `colors` is its config's
 /// `system_colors: true`.
 pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
-    let (text, raw, unlisted_error) = read(bytes, colors, pack);
+    let (text, mut raw, unlisted_error, model) = read(bytes, colors, pack);
+    let output = model.map(|m| canonical(&m, colors, pack));
+    let output = match output {
+        Some(None) => {
+            raw.push(Raw::new("L5-011", 0, problem("output")));
+            None
+        }
+        o => o.flatten(),
+    };
     Checked {
         hits: positions(&text, raw),
         unlisted_error,
+        output,
     }
 }
 
-/// The text the hits' offsets count in, the hits, and whether an error
-/// went unlisted.
-fn read(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> (String, Vec<Raw>, bool) {
+/// The output template, when WinRice's own front door reads the output
+/// back with no finding and writes it again to the same bytes (guarantees
+/// 1 and 2, spec 004 §7.3). It is checked with the `url()` targets as the
+/// pack wrote them; the template differs only in those.
+fn canonical(m: &Model, colors: bool, pack: &Pack<'_>) -> Option<String> {
+    let plain = super::canon::css(&m.text, m.imported, super::canon::Urls::Relative)?;
+    let (_, raw, unlisted, again) = read(plain.as_bytes(), colors, pack);
+    let again = again.filter(|_| raw.is_empty() && !unlisted)?;
+    let twice = super::canon::css(&again.text, again.imported, super::canon::Urls::Relative)?;
+    if twice != plain {
+        return None;
+    }
+    super::canon::css(&m.text, m.imported, super::canon::Urls::Template)
+}
+
+/// The text the hits' offsets count in, the hits, whether an error went
+/// unlisted, and the model when no error was found.
+fn read(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> (String, Vec<Raw>, bool, Option<Model>) {
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let raw = match std::str::from_utf8(body) {
         Ok(s) => s,
         Err(e) => {
             let before = String::from_utf8_lossy(&body[..e.valid_up_to()]).into_owned();
             let at = before.len();
-            return (before, vec![Raw::new("L5-001", at, reason("utf8"))], false);
+            return (
+                before,
+                vec![Raw::new("L5-001", at, reason("utf8"))],
+                false,
+                None,
+            );
         }
     };
     // YASB reads the file in text mode, where `\r\n` and a lone `\r` are
@@ -151,14 +192,24 @@ fn read(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> (String, Vec<Raw>, bool)
     let orig = raw.replace("\r\n", "\n").replace('\r', "\n");
     if let Some(i) = orig.find('\0') {
         let raw = vec![Raw::new("L5-001", i, reason("nul"))];
-        return (orig, raw, false);
+        return (orig, raw, false, None);
     }
     let mut found = Found::default();
-    if let Err(stop) = run(&orig, colors, pack, &mut found) {
-        found.push(stop.rule, stop.at, stop.args);
-    }
+    let model = match run(&orig, colors, pack, &mut found) {
+        Ok(m) => Some(m),
+        Err(stop) => {
+            found.push(stop.rule, stop.at, stop.args);
+            None
+        }
+    };
     let unlisted_error = found.unlisted_errors > 0;
-    (orig, found.finish(), unlisted_error)
+    let errors = unlisted_error || found.raw.iter().any(|r| r.severity == Severity::Error);
+    (
+        orig,
+        found.finish(),
+        unlisted_error,
+        model.filter(|_| !errors),
+    )
 }
 
 fn reason(r: &str) -> Vec<(&'static str, String)> {
@@ -243,7 +294,7 @@ impl Found {
     }
 }
 
-fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<(), Stop> {
+fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<Model, Stop> {
     let first = strip_comments(&Text::source(orig));
     let (inlined, imported) = imports(&first, colors, found);
     let text = strip_comments(&inlined);
@@ -282,10 +333,26 @@ fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<(
         tokens: 0,
         stop: false,
         decls: Vec::new(),
+        removed: Vec::new(),
     };
     let mut parser = Parser::new(&text.s);
     walk.block(&mut parser, 0, Level::Top);
-    Ok(())
+    let mut removed = walk.removed;
+    removed.sort_by_key(|r| r.start);
+    let mut model = String::new();
+    let mut from = 0;
+    for r in removed {
+        // Declarations don't overlap; one inside another is gone already.
+        if r.start >= from {
+            model.push_str(&text.s[from..r.start]);
+            from = r.end;
+        }
+    }
+    model.push_str(&text.s[from..]);
+    Ok(Model {
+        text: model,
+        imported,
+    })
 }
 
 /// Lines and columns (1-based, columns in characters) of hits at byte
@@ -963,6 +1030,8 @@ enum Level {
 struct Decl {
     /// A token other than whitespace was seen.
     started: bool,
+    /// Where the first such token starts.
+    start: usize,
     /// The property name, as written, and its range.
     name: Option<(String, Range<usize>)>,
     /// The `:` was seen: what follows is the value.
@@ -989,6 +1058,8 @@ struct Walk<'a, 'p> {
     stop: bool,
     /// One per open `{ … }` block, innermost last.
     decls: Vec<Decl>,
+    /// The declarations L5-013 removes, as ranges of the processed text.
+    removed: Vec<Range<usize>>,
 }
 
 impl Walk<'_, '_> {
@@ -1072,7 +1143,7 @@ impl Walk<'_, '_> {
             kids.push(token);
         }
         if level == Level::Declarations {
-            self.end_declaration();
+            self.end_declaration(p.position().byte_index());
             self.decls.pop();
         }
         kids
@@ -1085,7 +1156,7 @@ impl Walk<'_, '_> {
             return false;
         }
         if *token == Token::Semicolon {
-            self.end_declaration();
+            self.end_declaration(end);
             if let Some(d) = self.decls.last_mut() {
                 *d = Decl::default();
             }
@@ -1095,6 +1166,9 @@ impl Walk<'_, '_> {
             return false;
         };
         let first = !d.started;
+        if first {
+            d.start = start;
+        }
         d.started = true;
         if d.colon {
             d.value_tokens += 1;
@@ -1131,8 +1205,9 @@ impl Walk<'_, '_> {
     }
 
     /// The checks that need the whole declaration: L5-008's `text` value
-    /// and L5-013.
-    fn end_declaration(&mut self) {
+    /// and L5-013, which leaves the declaration (up to `end`) out of the
+    /// output.
+    fn end_declaration(&mut self, end: usize) {
         let Some(d) = self.decls.last_mut() else {
             return;
         };
@@ -1151,6 +1226,7 @@ impl Walk<'_, '_> {
                 args.push(("property", clip(name)));
             }
             self.hit("L5-013", r.start, r.start, args);
+            self.removed.push(d.start..end);
         }
     }
 
@@ -1377,8 +1453,11 @@ fn url_problem(value: &str, pack: &Pack<'_>) -> Option<&'static str> {
         s.is_empty()
             || *s == "."
             || *s == ".."
-            || s.chars()
-                .any(|c| c.is_control() || "\\%~$*?\"<>|#".contains(c))
+            // `( ) '` and spaces: YASB's `url\(([\"']?)([^)]+?)\1\)` would
+            // cut the path short or misread its quotes.
+            || s.chars().any(|c| {
+                c.is_control() || c.is_whitespace() || "\\%~$*?\"<>|#()'".contains(c)
+            })
     };
     if segments.iter().any(bad) {
         return Some("bad_path");

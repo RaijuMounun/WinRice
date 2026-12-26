@@ -4,7 +4,7 @@ Read this at the start of every conversation and after every compaction. It is s
 
 ## Now (2026-12-25)
 
-- **Phase:** M2 (packs and the validator, spec 004), steps 1–6 of 9 done (manifest rules, L1 files, L2 YAML, deprecated keys, L3 schema with WinRice's own checker, fixture harness, `winrice validate`, all of L4: root keys, callbacks, keybindings, named actions, command list, default-deny widgets, command items, secrets, server URLs, placeholders and paths, labels, widget removal), L5 CSS. Now: step 7, in four PRs: 7a the L5 loosening of §5.7.1 and L5-014 (merged), 7b L6 (§5.8, merged), 7c canonical YAML (§7.1, in review), 7d canonical CSS, rendering and `--emit` (§7.2–7.4), where L5-013 and L5-014 leave their declarations out.
+- **Phase:** M2 (packs and the validator, spec 004), steps 1–6 of 9 done (manifest rules, L1 files, L2 YAML, deprecated keys, L3 schema with WinRice's own checker, fixture harness, `winrice validate`, all of L4: root keys, callbacks, keybindings, named actions, command list, default-deny widgets, command items, secrets, server URLs, placeholders and paths, labels, widget removal), L5 CSS. Now: step 7, in four PRs: 7a the L5 loosening of §5.7.1 and L5-014 (merged), 7b L6 (§5.8, merged), 7c canonical YAML (§7.1, merged), 7d canonical CSS (§7.2, in review), 7e placeholder rendering and `--emit` (§7.4, §11).
 - **Then:** M2.5 core service (`docs/milestones.md`), then M3 (spec 005 first).
 - **Done:** pre-production, M0 (skeleton, CI, VM, all spikes), M1 (engine, CLI, done condition in the VM).
 
