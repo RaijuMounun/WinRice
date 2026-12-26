@@ -1,0 +1,5 @@
+:root {
+    --fg: white;
+    font-family: "Segoe UI";
+}
+.yasb-bar { color: var(--fg); }

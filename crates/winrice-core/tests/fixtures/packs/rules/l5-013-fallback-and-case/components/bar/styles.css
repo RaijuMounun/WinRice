@@ -1,0 +1,6 @@
+:root { --bg: #000; }
+.yasb-bar {
+    color: var(--fg, white);
+    background: VAR(--bg);
+    border: 1px solid var(--bg);
+}

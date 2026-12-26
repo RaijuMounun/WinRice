@@ -71,7 +71,7 @@ pub const RULES: &[&str] = &[
     "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-020",
     "L4-021", "L4-022", "L4-023", "L4-024", "L4-025", "L4-026", "L4-027", "L4-030", "L4-031",
     "L4-032", "L4-033", "L5-001", "L5-002", "L5-003", "L5-004", "L5-005", "L5-006", "L5-007",
-    "L5-008", "L5-009", "L5-010", "L5-011", "L5-012",
+    "L5-008", "L5-009", "L5-010", "L5-011", "L5-012", "L5-013", "L5-014",
 ];
 // Not listed, so the coverage test doesn't ask for a fixture: L3-005 is
 // implemented and unit-tested with a small schema, but no stripping effect
@@ -129,8 +129,12 @@ fn style_layer(pack: &paths::Pack<'_>, root: &yaml::Node, out: &mut report::Buil
         }
         _ => false,
     };
-    for h in css::check(&e.bytes, colors, pack) {
-        let mut f = Finding::new(h.rule, Severity::Error)
+    let checked = css::check(&e.bytes, colors, pack);
+    if checked.unlisted_error {
+        out.reject(&pack.me.id);
+    }
+    for h in checked.hits {
+        let mut f = Finding::new(h.rule, h.severity)
             .component(&pack.me.id)
             .file("styles.css")
             .at(h.line, h.column);

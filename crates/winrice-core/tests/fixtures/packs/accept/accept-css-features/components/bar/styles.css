@@ -2,12 +2,18 @@
 :root {
     --bg: #1e1e2e;
     --accent: var(--yasb-accent);
+    --yasb-bar-bg: #11111b;
 }
 .yasb-bar {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 var(--bg), stop:1 rgba(var(--yasb-accent-rgb), 0.5));
     border-color: var(--accent);
+    color: var(--yasb-bar-bg);
     -qproperty-railheight: 4;
+    qproperty-fillBrush: rgba(0, 0, 0, 0.5);
+    qproperty-alignment: AlignCenter;
+    qproperty-focusPolicy: NoFocus;
 }
 .yasb-bar.adaptive { qproperty-islands: 1; }
+.clock-widget .icon { qproperty-text: ""; }
 /* a comment */ .clock-widget { image: url("assets/bg.png"); } // trailing
 .label:hover { transition: color 200ms ease-in; }

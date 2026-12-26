@@ -2,7 +2,7 @@
 
 use super::manifest::Manifest;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a finding does (spec 004 §2.2). Ordered from strongest to weakest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -229,6 +229,9 @@ pub struct Builder {
     pub collection: Vec<String>,
     /// Per component id.
     pub commands: BTreeMap<String, Commands>,
+    /// Components rejected by an error that isn't listed (past a layer's
+    /// cap, spec 004 §5.7).
+    pub rejected: BTreeSet<String>,
 }
 
 impl Builder {
@@ -236,10 +239,17 @@ impl Builder {
         self.findings.push(f);
     }
 
+    /// Rejects a component whose error isn't among the findings.
+    pub fn reject(&mut self, component: &str) {
+        self.rejected.insert(component.to_owned());
+    }
+
     pub(super) fn has_error(&self, component: Option<&str>) -> bool {
-        self.findings
-            .iter()
-            .any(|f| f.severity == Severity::Error && f.component.as_deref() == component)
+        component.is_some_and(|c| self.rejected.contains(c))
+            || self
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Error && f.component.as_deref() == component)
     }
 
     pub fn finish(mut self, manifest: Option<&Manifest>) -> Report {
