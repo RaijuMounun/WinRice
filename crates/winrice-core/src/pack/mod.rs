@@ -5,6 +5,7 @@
 //! Built step by step in M2; [`RULES`] lists the rules implemented so far, and
 //! the fixture tests fail if one of them has no fixture (spec 004 §10.4).
 
+mod cost;
 mod css;
 mod deprecation;
 mod files;
@@ -71,7 +72,8 @@ pub const RULES: &[&str] = &[
     "L4-001", "L4-002", "L4-003", "L4-011", "L4-012", "L4-013", "L4-014", "L4-015", "L4-020",
     "L4-021", "L4-022", "L4-023", "L4-024", "L4-025", "L4-026", "L4-027", "L4-030", "L4-031",
     "L4-032", "L4-033", "L5-001", "L5-002", "L5-003", "L5-004", "L5-005", "L5-006", "L5-007",
-    "L5-008", "L5-009", "L5-010", "L5-011", "L5-012", "L5-013", "L5-014",
+    "L5-008", "L5-009", "L5-010", "L5-011", "L5-012", "L5-013", "L5-014", "L6-001", "L6-002",
+    "L6-003", "L6-004", "L6-005",
 ];
 // Not listed, so the coverage test doesn't ask for a fixture: L3-005 is
 // implemented and unit-tested with a small schema, but no stripping effect
@@ -102,6 +104,10 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                 };
                 style_layer(&pack, &root, &mut out);
                 if clean {
+                    // L6 on the config (spec 004 §5.8); L6-004 ran with L5.
+                    for h in cost::check(&root) {
+                        push_hit(&mut out, &id, h);
+                    }
                     for r in policy_layer(schema, &pack, root, &mut out) {
                         refs.push((id.clone(), r));
                     }

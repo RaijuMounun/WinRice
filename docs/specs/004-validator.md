@@ -255,7 +255,7 @@ Over-limit values are rejected, never clamped.
 | L6-002 | At most 128 widget instances; grouper nesting ≤ 4 | error | `l6-002-many-widgets` |
 | L6-003 | Bar `animation.duration` ≤ 1,000 ms | error | `l6-003-slow-bar-animation` |
 | L6-004 | Every CSS `transition` duration ≤ 1,000 ms | error | `l6-004-long-transition` |
-| L6-005 | Short update intervals: `update_interval` under 1,000 ms on a millisecond-unit widget; `CustomWidget` `run_interval` under 10,000 ms. The unit per widget comes from the schema | warning | `l6-005-fast-interval` |
+| L6-005 | Short update intervals: `update_interval` under 1,000 ms on a millisecond-unit widget; `CustomWidget` `run_interval` under 10,000 ms. The unit per widget comes from YASB 2.0.9's source (the schema has no unit), kept as a table that a test checks against every widget the schema gives an `update_interval` (corrected 2026-12-26); 0 starts no timer and gets no warning | warning | `l6-005-fast-interval` |
 
 ## 6. The command list and stripping
 

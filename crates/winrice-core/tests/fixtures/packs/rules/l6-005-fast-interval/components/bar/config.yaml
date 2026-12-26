@@ -1,0 +1,10 @@
+bars:
+  main:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+      update_interval: 100

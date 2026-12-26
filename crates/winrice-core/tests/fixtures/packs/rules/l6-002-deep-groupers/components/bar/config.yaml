@@ -1,0 +1,29 @@
+bars:
+  main:
+    widgets:
+      left: ["g0"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  g0:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["g1"]
+  g1:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["g2"]
+  g2:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["g3"]
+  g3:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["g4"]
+  g4:
+    type: "yasb.grouper.GrouperWidget"
+    options:
+      widgets: ["w"]

@@ -1156,3 +1156,34 @@ fn review_of_step_7a() {
         ["L5-013@1:5 name=var(--x, var(--y)) property=b"]
     );
 }
+
+/// L6-004: a CSS transition lasts at most a second (spec 004 §5.8).
+#[test]
+fn transitions_last_at_most_a_second() {
+    assert_eq!(
+        run("a{transition: color 1000ms ease, b 1s}"),
+        Vec::<String>::new()
+    );
+    assert_eq!(run("a{transition: color 1001ms}"), ["L6-004@1:21 ms=1001"]);
+    assert_eq!(run("a{Transition: color 1.5S}"), ["L6-004@1:21 ms=1500"]);
+    // The second time of an item is the delay; each item has its own.
+    assert_eq!(
+        run("a{transition: color 200ms 5s, b 2s 100ms}"),
+        ["L6-004@1:33 ms=2000"]
+    );
+    // Every time of `transition-duration` is a duration.
+    assert_eq!(
+        run("a{transition-duration: 100ms, 1000.5ms}"),
+        ["L6-004@1:31 ms=1000.5"]
+    );
+    // Other properties and units are not transitions.
+    assert_eq!(
+        run("a{animation-duration: 5s; transition: 5px; b: 5s}"),
+        Vec::<String>::new()
+    );
+    // Times out of a variable count.
+    assert_eq!(
+        run(":root{--t: 3s;} a{transition: all var(--t)}"),
+        ["L6-004@1:35 ms=3000"]
+    );
+}

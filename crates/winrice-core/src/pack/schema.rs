@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 /// YASB v2.0.9's `schema.json` (commit b3202da, research
 /// `2026-12-18-yasb-deprecation.md`).
-const PINNED: &str = include_str!("../../data/yasb-2.0.9/schema.json");
+pub(super) const PINNED: &str = include_str!("../../data/yasb-2.0.9/schema.json");
 
 /// The class the root mapping is validated as at runtime; the file's own
 /// root title is `ExportYasbConfig`, with the same fields.
