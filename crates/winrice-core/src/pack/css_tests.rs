@@ -34,6 +34,7 @@ fn with<T>(f: impl FnOnce(&Pack<'_>) -> T) -> T {
 fn hits_of(bytes: &[u8], colors: bool) -> Vec<String> {
     with(|p| {
         check(bytes, colors, p)
+            .hits
             .into_iter()
             .map(|h| {
                 let args: Vec<String> = h.args.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -194,24 +195,32 @@ fn the_colours_stand_in_has_yasb_s_shape() {
     assert!(!is_color("--yasb-accent-dark4"));
 }
 
+/// The text after the import step, its hits, and whether the stand-in
+/// went in.
 fn imported(css: &str, colors: bool) -> (Text, Vec<String>) {
+    let (t, hits, _) = imported_with(css, colors);
+    (t, hits)
+}
+
+fn imported_with(css: &str, colors: bool) -> (Text, Vec<String>, bool) {
     let t = strip_comments(&Text::source(css));
     let mut found = Found::default();
-    let out = imports(&t, colors, &mut found);
+    let (out, inlined) = imports(&t, colors, &mut found);
     let hits = positions(css, found.raw)
         .into_iter()
         .map(|h| format!("{}@{}:{} {}", h.rule, h.line, h.column, h.args[0].1))
         .collect();
-    (out, hits)
+    (out, hits, inlined)
 }
 
 #[test]
 fn the_colours_import_is_inlined_once() {
-    let (t, hits) = imported(
+    let (t, hits, inlined) = imported_with(
         "a{}\n@import \"yasb_colors.css\";\n@import url(yasb_colors.css);b{}",
         true,
     );
     assert!(hits.is_empty(), "{hits:?}");
+    assert!(inlined);
     let f = colors_file();
     assert_eq!(t.s, format!("a{{}}\n{f}\nb{{}}"));
     let i = t.s.find(":root").unwrap_or(0);
@@ -232,8 +241,9 @@ fn other_imports_are_refused_and_dropped() {
     assert_eq!(hits, ["L5-002@1:12 hidden"]);
     let (_, hits) = imported("a{ @import \"x.css\"; }", true);
     assert_eq!(hits, ["L5-002@1:4 file"]);
-    let (t, hits) = imported("@import \"yasb_colors.css\";a{}", false);
+    let (t, hits, inlined) = imported_with("@import \"yasb_colors.css\";a{}", false);
     assert_eq!(hits, ["L5-003@1:1 no_system_colors"]);
+    assert!(!inlined);
     assert_eq!(t.s, "a{}");
 }
 
@@ -652,38 +662,27 @@ fn functions_and_properties() {
 
 #[test]
 fn variables() {
-    assert_eq!(
-        run("a{b:var(--nope)}"),
-        ["L5-009@1:5 problem=undefined name=var(--nope)"]
-    );
     assert_eq!(run(":root{--a:1;} a{b:var(--a)}"), Vec::<String>::new());
-    assert_eq!(run_colors("a{b:var(--yasb-accent)}"), Vec::<String>::new());
+    let with_import = "@import \"yasb_colors.css\";\n";
     assert_eq!(
-        run("a{b:var(--yasb-accent)}"),
-        ["L5-009@1:5 problem=undefined name=var(--yasb-accent)"]
+        run_colors(&format!("{with_import}a{{b:var(--yasb-accent)}}")),
+        Vec::<String>::new()
     );
     assert_eq!(
-        run_colors("a{b:VAR(--yasb-accent)}"),
-        ["L5-009@1:5 problem=undefined name=VAR(--yasb-accent)"]
-    );
-    assert_eq!(
-        run_colors("a{b:var(--yasb-accent )}"),
-        ["L5-009@1:5 problem=undefined name=var(--yasb-accent )"]
-    );
-    assert_eq!(
-        run_colors("a{b:var(--yasb-nope)}"),
-        ["L5-009@1:5 problem=undefined name=var(--yasb-nope)"]
-    );
-    assert_eq!(
-        run_colors(":root{--yasb-accent: red; --yasb-own: 1;}"),
+        run_colors(":root{--yasb-accent: red; --yasb-own: 1; --yasb-accent-rgb: 1;}"),
         [
             "L5-009@1:7 problem=defines_yasb name=--yasb-accent",
-            "L5-009@1:27 problem=defines_yasb name=--yasb-own"
+            "L5-009@1:42 problem=defines_yasb name=--yasb-accent-rgb"
         ]
+    );
+    // A pack's own `--yasb-*` name is an ordinary variable.
+    assert_eq!(
+        run(":root{--yasb-bar-bg: red;} a{b:var(--yasb-bar-bg)}"),
+        Vec::<String>::new()
     );
     // The stand-in's own definitions are not the pack's.
     assert_eq!(
-        run_colors("@import \"yasb_colors.css\";\na{b:var(--yasb-background)}"),
+        run_colors(&format!("{with_import}a{{b:var(--yasb-background)}}")),
         Vec::<String>::new()
     );
     assert_eq!(run("a{b:var(--é)}"), ["L5-009@1:5 problem=non_ascii_name"]);
@@ -691,10 +690,153 @@ fn variables() {
         run(":root{--a: var(--é);}"),
         ["L5-009@1:7 problem=non_ascii_name"]
     );
-    // Unresolved after substitution, and not spliced into another rule.
+}
+
+/// L5-013: a declaration whose value keeps a `var(` is removed, one finding
+/// per declaration (spec 004 §5.7.1).
+#[test]
+fn a_leftover_var_removes_its_declaration() {
+    assert_eq!(
+        run("a{b:var(--nope)}"),
+        ["L5-013@1:5 name=var(--nope) property=b"]
+    );
+    // Forms YASB's regex doesn't read, and any case.
+    assert_eq!(
+        run("a{b:var(--x, red); c: VAR(--x); d: var( --x )}"),
+        [
+            "L5-013@1:5 name=var(--x, red) property=b",
+            "L5-013@1:23 name=VAR(--x) property=c",
+            "L5-013@1:36 name=var( --x ) property=d"
+        ]
+    );
+    // One finding for the whole declaration, at its first leftover.
+    assert_eq!(
+        run("a{border: 1px solid var(--x) var(--y)}"),
+        ["L5-013@1:21 name=var(--x) property=border"]
+    );
+    // Inside another function of the value.
+    assert_eq!(
+        run("a{b: rgba(var(--x), 1)}"),
+        ["L5-013@1:11 name=var(--x) property=b"]
+    );
+    // Each declaration on its own.
+    assert_eq!(
+        run("a{b:1; c:var(--x); d:2}\ne{f:var(--y)}"),
+        [
+            "L5-013@1:10 name=var(--x) property=c",
+            "L5-013@2:5 name=var(--y) property=f"
+        ]
+    );
+    // A system colour is kept only with `system_colors: true` and the
+    // import; the exact form only.
+    assert_eq!(
+        run_colors("a{b:var(--yasb-accent)}"),
+        ["L5-013@1:5 name=var(--yasb-accent) property=b"]
+    );
+    assert_eq!(
+        run("@import \"yasb_colors.css\";\na{b:var(--yasb-accent)}"),
+        [
+            "L5-003@1:1 problem=no_system_colors path=yasb_colors.css",
+            "L5-013@2:5 name=var(--yasb-accent) property=b"
+        ]
+    );
+    let with_import = "@import \"yasb_colors.css\";\n";
+    for v in [
+        "VAR(--yasb-accent)",
+        "var(--yasb-accent )",
+        "var(--yasb-nope)",
+    ] {
+        assert_eq!(
+            run_colors(&format!("{with_import}a{{b:{v}}}")),
+            [format!("L5-013@2:5 name={v} property=b")]
+        );
+    }
+    // Left over after substitution: named as YASB leaves it.
     assert_eq!(
         run(":root{--v: var(--nope);}\na{b:var(--v)}"),
-        ["L5-009@2:5 problem=undefined name=var(--nope)"]
+        ["L5-013@2:5 name=var(--nope) property=b"]
+    );
+    // A value with no property name still goes.
+    assert_eq!(run("a{:var(--x)}"), ["L5-013@1:4 name=var(--x)"]);
+}
+
+/// L5-009: a `var(` outside a value can't go with a declaration.
+#[test]
+fn a_var_outside_a_value_is_refused() {
+    assert_eq!(
+        run(".a var(--x) {}"),
+        ["L5-009@1:4 problem=outside_value name=var(--x)"]
+    );
+    assert_eq!(
+        run("a{var(--x): 1}"),
+        ["L5-009@1:3 problem=outside_value name=var(--x)"]
+    );
+    assert_eq!(
+        run("a{b c(var(--x)): 1}"),
+        [
+            "L5-009@1:7 problem=outside_value name=var(--x)",
+            "L5-007@1:5 function=c"
+        ]
+    );
+    // Even a system colour.
+    assert_eq!(
+        run_colors("@import \"yasb_colors.css\";\n.a:var(--yasb-accent){}"),
+        ["L5-009@2:4 problem=outside_value name=var(--yasb-accent)"]
+    );
+}
+
+/// L5-008: `qproperty-text` only with a glyph.
+#[test]
+fn qproperty_text_takes_only_a_glyph() {
+    for ok in [
+        "\"\"",
+        "\"\u{E000}\"",
+        "\"\u{F8FF}\u{F0000}\u{FFFFD}\u{10FFFD}\"",
+        "'\\e000'",
+        " \"\u{E001}\" ",
+    ] {
+        assert_eq!(
+            run(&format!("a{{qproperty-text:{ok}}}")),
+            Vec::<String>::new(),
+            "{ok}"
+        );
+    }
+    for bad in [
+        "\"x\"",
+        "\"\u{E000}\u{E000}\u{E000}\u{E000}\u{E000}\"",
+        "\"\u{F900}\"",
+        "\"\u{FFFFE}\"",
+        "\"\u{EFFFF}\"",
+        "\"\u{10FFFE}\"",
+        "\"\u{E000}\" \"\u{E000}\"",
+        "1",
+        "",
+        "\"\u{E000}\" !important",
+    ] {
+        assert_eq!(
+            run(&format!("a{{-QProperty-Text:{bad}}}")),
+            ["L5-008@1:3 property=-QProperty-Text"],
+            "{bad}"
+        );
+    }
+    // No colon at all.
+    assert_eq!(
+        run("a{qproperty-text}"),
+        ["L5-008@1:3 property=qproperty-text"]
+    );
+    // Not as a property name.
+    assert_eq!(
+        run("a{b: qproperty-text}"),
+        ["L5-008@1:6 property=qproperty-text"]
+    );
+    assert_eq!(
+        run("a{b:1; qproperty-text: \"\u{E000}\"; c: \"x\"}"),
+        Vec::<String>::new()
+    );
+    // A glyph from a variable is read after substitution.
+    assert_eq!(
+        run(":root{--i: \"\\f000\";} a{qproperty-text: var(--i)}"),
+        Vec::<String>::new()
     );
 }
 
@@ -828,10 +970,33 @@ fn an_import_formed_inside_a_string_is_refused() {
 }
 
 /// Review finding 4: findings are capped, and no input within the limits
-/// takes long (spec 004 §4: under 2 s).
+/// takes long (spec 004 §4: under 2 s). Past the cap the checks still run
+/// to the end of the file (spec 004 §5.7).
 #[test]
 fn findings_are_capped() {
-    assert_eq!(run(&")".repeat(1000)).len(), MAX_HITS);
+    let hits = run(&")".repeat(1000));
+    assert_eq!(hits.len(), MAX_HITS + 1);
+    assert_eq!(hits[MAX_HITS], "L5-012@1:101 problem=cap left_out=900");
+    let checked = with(|p| check(")".repeat(1000).as_bytes(), false, p));
+    assert!(checked.unlisted_error);
+    assert_eq!(checked.hits[MAX_HITS].severity, Severity::Info);
+    assert_eq!(checked.hits[0].severity, Severity::Error);
+    // Removals fill the list; an error after them still rejects.
+    let removes = "a{b:var(--x)}\n".repeat(MAX_HITS + 5);
+    let checked = with(|p| check(removes.as_bytes(), false, p));
+    assert!(!checked.unlisted_error);
+    assert_eq!(checked.hits.len(), MAX_HITS + 1);
+    assert_eq!(checked.hits[0].severity, Severity::Remove);
+    assert_eq!(
+        hits_of(removes.as_bytes(), false)[MAX_HITS],
+        "L5-012@101:5 problem=cap left_out=5"
+    );
+    let then_error = format!("{removes}a{{b:expression(1)}}");
+    let checked = with(|p| check(then_error.as_bytes(), false, p));
+    assert!(checked.unlisted_error);
+    // Exactly at the cap nothing is left out.
+    let exact = "a{b:var(--x)}\n".repeat(MAX_HITS);
+    assert_eq!(run(&exact).len(), MAX_HITS);
 }
 
 /// Sized so a linear scan takes milliseconds and a quadratic one seconds,
@@ -935,5 +1100,59 @@ fn an_unterminated_string_or_url_is_refused() {
     assert_eq!(
         run("a{b:\"a\\\\\"; c:'x'; d:url(assets/icon.png)}"),
         Vec::<String>::new()
+    );
+}
+
+/// L5-014: YASB drops a `:root` block whole, so its other declarations
+/// never reach Qt (spec 004 §7.2, amended 2026-12-26).
+#[test]
+fn other_declarations_in_root_are_dropped_with_a_note() {
+    assert_eq!(
+        run(":root { color: red; --a: 1; }"),
+        ["L5-014@1:9 declaration=color: red"]
+    );
+    assert_eq!(run(":root{--a:1; ;\n }"), Vec::<String>::new());
+    assert_eq!(
+        run(":root{ --a: 1;\n  b }\nx :root {c:1}"),
+        ["L5-014@2:3 declaration=b", "L5-014@3:10 declaration=c:1"]
+    );
+    let checked = with(|p| check(b":root{a:1}", false, p));
+    assert_eq!(checked.hits[0].severity, Severity::Info);
+    assert!(!checked.unlisted_error);
+    // The colours stand-in holds only variables.
+    assert_eq!(
+        run_colors("@import \"yasb_colors.css\";\n:root{--a:1;}"),
+        Vec::<String>::new()
+    );
+}
+
+/// PR 18 review findings.
+#[test]
+fn review_of_step_7a() {
+    // 1: a block inside a value is part of the value.
+    assert_eq!(
+        run("a{b: {var(--x)}}"),
+        ["L5-013@1:7 name=var(--x) property=b"]
+    );
+    // 2: a part of a `:root` body YASB reads no variable from is noted.
+    assert_eq!(
+        run(":root{--a: red}\na{color:var(--a)}"),
+        [
+            "L5-014@1:7 declaration=--a: red",
+            "L5-013@2:9 name=var(--a) property=color"
+        ]
+    );
+    assert_eq!(
+        run(":root{--a b; --: 1; --c; --d: 1;}"),
+        [
+            "L5-014@1:7 declaration=--a b",
+            "L5-014@1:14 declaration=--: 1",
+            "L5-014@1:21 declaration=--c"
+        ]
+    );
+    // 3: the outer `var(` is the first leftover.
+    assert_eq!(
+        run("a{b:var(--x, var(--y))}"),
+        ["L5-013@1:5 name=var(--x, var(--y)) property=b"]
     );
 }

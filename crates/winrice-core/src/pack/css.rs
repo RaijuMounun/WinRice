@@ -22,6 +22,7 @@
 //! non-ASCII character is refused (L5-009) rather than guessed.
 
 use super::paths::Pack;
+use super::report::Severity;
 use cssparser::{ParseError, Parser, Token};
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -37,8 +38,9 @@ const MAX_DEPTH: usize = 32;
 const MAX_EXPANDED: usize = 4 * 1024 * 1024;
 /// YASB's own bound on resolve passes (research §6).
 const VAR_PASSES: usize = 10;
-/// Findings per file; past this the layer stops (one bad file can otherwise
-/// produce a finding per byte).
+/// Findings listed per file (one bad file can otherwise produce a finding
+/// per byte); past this they are counted, and the checks still run to the
+/// end of the file (spec 004 §5.7).
 const MAX_HITS: usize = 100;
 const COLORS_FILE: &str = "yasb_colors.css";
 /// The colours YASB writes to `yasb_colors.css` (`system_colors.py`); each
@@ -79,8 +81,10 @@ const FUNCTIONS: [&str; 22] = [
     "translatex",
     "translatey",
 ];
-/// L5-008: the adaptive bar's properties, compared ignoring ASCII case.
-const QPROPERTIES: [&str; 7] = [
+/// L5-008: the adaptive bar's properties and the ones the gallery uses,
+/// compared ignoring ASCII case. `text` is allowed only with a glyph value
+/// (`glyph_text`).
+const QPROPERTIES: [&str; 10] = [
     "railheight",
     "islandradius",
     "grouppadding",
@@ -88,7 +92,12 @@ const QPROPERTIES: [&str; 7] = [
     "edgeradius",
     "borderwidth",
     "bordercolor",
+    "fillbrush",
+    "alignment",
+    "focuspolicy",
 ];
+/// L5-008: at most this many characters in a `qproperty-text` value.
+const MAX_GLYPHS: usize = 4;
 /// L5-006.
 const IMAGES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "ico"];
 /// Rules reported as L5-010 when the token came out of a `var()`.
@@ -98,36 +107,56 @@ const SPLICEABLE: [&str; 6] = ["L5-002", "L5-004", "L5-005", "L5-006", "L5-007",
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Hit {
     pub rule: &'static str,
+    pub severity: Severity,
     pub line: u32,
     pub column: u32,
     pub args: Vec<(&'static str, String)>,
 }
 
+/// What L5 found in one file.
+#[derive(Debug, Default)]
+pub(super) struct Checked {
+    /// At most `MAX_HITS` findings, plus the cap's own one.
+    pub hits: Vec<Hit>,
+    /// An `error` past the cap: not listed, but it still rejects.
+    pub unlisted_error: bool,
+}
+
 /// Checks a component's `styles.css`. `colors` is its config's
 /// `system_colors: true`.
-pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Vec<Hit> {
+pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
+    let (text, raw, unlisted_error) = read(bytes, colors, pack);
+    Checked {
+        hits: positions(&text, raw),
+        unlisted_error,
+    }
+}
+
+/// The text the hits' offsets count in, the hits, and whether an error
+/// went unlisted.
+fn read(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> (String, Vec<Raw>, bool) {
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let raw = match std::str::from_utf8(body) {
         Ok(s) => s,
         Err(e) => {
-            let before = String::from_utf8_lossy(&body[..e.valid_up_to()]);
-            return positions(
-                &before,
-                vec![Raw::new("L5-001", before.len(), reason("utf8"))],
-            );
+            let before = String::from_utf8_lossy(&body[..e.valid_up_to()]).into_owned();
+            let at = before.len();
+            return (before, vec![Raw::new("L5-001", at, reason("utf8"))], false);
         }
     };
     // YASB reads the file in text mode, where `\r\n` and a lone `\r` are
     // `\n` (PR 16 review finding 2). Positions count lines the same way.
     let orig = raw.replace("\r\n", "\n").replace('\r', "\n");
     if let Some(i) = orig.find('\0') {
-        return positions(&orig, vec![Raw::new("L5-001", i, reason("nul"))]);
+        let raw = vec![Raw::new("L5-001", i, reason("nul"))];
+        return (orig, raw, false);
     }
     let mut found = Found::default();
     if let Err(stop) = run(&orig, colors, pack, &mut found) {
         found.push(stop.rule, stop.at, stop.args);
     }
-    positions(&orig, found.raw)
+    let unlisted_error = found.unlisted_errors > 0;
+    (orig, found.finish(), unlisted_error)
 }
 
 fn reason(r: &str) -> Vec<(&'static str, String)> {
@@ -144,44 +173,84 @@ type Args = Vec<(&'static str, String)>;
 #[derive(Debug)]
 struct Raw {
     rule: &'static str,
+    severity: Severity,
     at: usize,
     args: Args,
 }
 
 impl Raw {
+    /// Every L5 rule is an `error` but L5-013 and L5-014 (spec 004 §5.7).
     fn new(rule: &'static str, at: usize, args: Args) -> Self {
-        Self { rule, at, args }
+        let severity = match rule {
+            "L5-013" => Severity::Remove,
+            "L5-014" => Severity::Info,
+            _ => Severity::Error,
+        };
+        Self {
+            rule,
+            severity,
+            at,
+            args,
+        }
     }
 }
 
 /// A hit that ends the layer for this file.
 type Stop = Raw;
 
-/// The hits so far, at most `MAX_HITS`.
+/// The hits so far: the first `MAX_HITS` listed, the rest counted.
 #[derive(Debug, Default)]
 struct Found {
     raw: Vec<Raw>,
+    /// Hits past the cap.
+    unlisted: usize,
+    unlisted_errors: usize,
+    /// Where the first hit past the cap is.
+    first_unlisted: Option<usize>,
 }
 
 impl Found {
     fn push(&mut self, rule: &'static str, at: usize, args: Args) {
-        if !self.full() {
-            self.raw.push(Raw::new(rule, at, args));
+        let hit = Raw::new(rule, at, args);
+        if self.raw.len() < MAX_HITS {
+            self.raw.push(hit);
+            return;
         }
+        self.unlisted += 1;
+        if hit.severity == Severity::Error {
+            self.unlisted_errors += 1;
+        }
+        self.first_unlisted.get_or_insert(at);
     }
 
-    fn full(&self) -> bool {
-        self.raw.len() >= MAX_HITS
+    /// The listed hits, and one L5-012 `problem=cap` (`info`) when some
+    /// weren't.
+    fn finish(mut self) -> Vec<Raw> {
+        if let Some(at) = self.first_unlisted {
+            self.raw.push(Raw {
+                rule: "L5-012",
+                severity: Severity::Info,
+                at,
+                args: vec![
+                    ("problem", "cap".to_owned()),
+                    ("left_out", self.unlisted.to_string()),
+                ],
+            });
+        }
+        self.raw
     }
 }
 
 fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<(), Stop> {
     let first = strip_comments(&Text::source(orig));
-    let inlined = imports(&first, colors, found);
+    let (inlined, imported) = imports(&first, colors, found);
     let text = strip_comments(&inlined);
+    not_variables(&text, found);
     let (text, defs) = roots(&text)?;
     for d in &defs {
-        if d.from == Origin::Source && d.name.starts_with("--yasb-") {
+        // Only the names YASB's file defines are reserved; other
+        // `--yasb-*` names are the pack's own (spec 004 §5.7.1).
+        if d.from == Origin::Source && is_color(&d.name) {
             found.push(
                 "L5-009",
                 d.at,
@@ -206,13 +275,14 @@ fn run(orig: &str, colors: bool, pack: &Pack<'_>, found: &mut Found) -> Result<(
     let mut walk = Walk {
         text: &text,
         pack,
-        colors,
+        system: colors && imported,
         found,
         tokens: 0,
         stop: false,
+        decls: Vec::new(),
     };
     let mut parser = Parser::new(&text.s);
-    walk.block(&mut parser, 0);
+    walk.block(&mut parser, 0, Level::Top);
     Ok(())
 }
 
@@ -243,6 +313,7 @@ fn positions(s: &str, raw: Vec<Raw>) -> Vec<Hit> {
         .zip(place)
         .map(|(r, (line, column))| Hit {
             rule: r.rule,
+            severity: r.severity,
             line: u32::try_from(line).unwrap_or(u32::MAX),
             column: u32::try_from(column).unwrap_or(u32::MAX),
             args: r.args,
@@ -551,8 +622,9 @@ fn is_color(name: &str) -> bool {
 
 /// YASB's import step: every match becomes the colours stand-in (the first
 /// allowed one) or nothing (YASB inlines nothing for a missing file and
-/// skips a second import of the same file). L5-002 and L5-003 here.
-fn imports(t: &Text, colors: bool, found: &mut Found) -> Text {
+/// skips a second import of the same file). L5-002 and L5-003 here. Also
+/// says whether the stand-in went in.
+fn imports(t: &Text, colors: bool, found: &mut Found) -> (Text, bool) {
     let tops = top_at_keywords(&t.s);
     let mut out = Text::empty(t.end);
     let mut from = 0;
@@ -584,7 +656,7 @@ fn imports(t: &Text, colors: bool, found: &mut Found) -> Text {
         }
     }
     out.copy(t, from..t.s.len());
-    out
+    (out, inlined)
 }
 
 /// A `:root` variable as YASB reads it.
@@ -611,6 +683,47 @@ fn roots(t: &Text) -> Result<(Text, Vec<Def>), Stop> {
     }
     out.copy(t, from..s.len());
     Ok((out, defs))
+}
+
+/// L5-014: YASB removes each `:root` block whole, so a declaration in it
+/// that isn't a variable never reaches Qt; WinRice drops it the same way
+/// and says so (spec 004 §7.2). The body is split at `;` as YASB's
+/// `[^;]+` splits it; a part is a variable when YASB's definition regex
+/// reads one at its start (PR 18 review finding 2).
+fn not_variables(t: &Text, found: &mut Found) {
+    for (_, body, close) in root_blocks(&t.s) {
+        let mut p = body;
+        for part in t.s[body..close].split(';') {
+            let lead = spaces(part);
+            let decl = part.trim_matches(py_space);
+            let ended = p + part.len() < close;
+            // The colours stand-in holds only variables, so every part
+            // found here is the pack's own.
+            if !decl.is_empty() && !is_definition(&part[lead..], ended) {
+                found.push(
+                    "L5-014",
+                    t.offset(p + lead),
+                    vec![("declaration", clip(decl))],
+                );
+            }
+            p += part.len() + 1;
+        }
+    }
+}
+
+/// Whether YASB's definition regex reads a variable at the start of a part
+/// of a `:root` body (`ended`: a `;` follows it). A name that can't be
+/// judged counts as one: `roots` refuses it.
+fn is_definition(part: &str, ended: bool) -> bool {
+    if !part.starts_with("--") {
+        return false;
+    }
+    let c = if ended {
+        format!("{part};")
+    } else {
+        part.to_owned()
+    };
+    !matches!(definition(&c, 0, &mut Next::default()), Ok(Err(_)))
 }
 
 /// YASB's `:root\s*{([^}]*)}` matches, left to right without overlap: where
@@ -664,11 +777,7 @@ fn name_len(s: &str) -> Result<usize, ()> {
 }
 
 fn non_ascii(at: usize) -> Stop {
-    Stop {
-        rule: "L5-009",
-        at,
-        args: problem("non_ascii_name"),
-    }
+    Stop::new("L5-009", at, problem("non_ascii_name"))
 }
 
 /// `re.finditer(r"--([\w-]+)\s*:\s*([^;]+);", content)`.
@@ -803,11 +912,7 @@ fn resolve(defs: Vec<Def>) -> Result<HashMap<String, String>, Stop> {
 }
 
 fn expansion(at: usize) -> Stop {
-    Stop {
-        rule: "L5-012",
-        at,
-        args: problem("expansion"),
-    }
+    Stop::new("L5-012", at, problem("expansion"))
 }
 
 /// YASB's final `re.sub(r"var\((--[\w-]+)\)", …, css)`.
@@ -838,14 +943,48 @@ fn clip(s: &str) -> String {
     s.chars().take(100).collect()
 }
 
+/// What a block's tokens are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    /// The stylesheet: selectors and at-rule preludes.
+    Top,
+    /// Inside `{ … }`: declarations.
+    Declarations,
+    /// Inside a function or parentheses of a declaration's value.
+    Value,
+    /// Inside a function or parentheses anywhere else.
+    Other,
+}
+
+/// The declaration being read in a `{ … }` block.
+#[derive(Debug, Default)]
+struct Decl {
+    /// A token other than whitespace was seen.
+    started: bool,
+    /// The property name, as written, and its range.
+    name: Option<(String, Range<usize>)>,
+    /// The `:` was seen: what follows is the value.
+    colon: bool,
+    /// Tokens of the value at the declaration's own level, whitespace aside.
+    value_tokens: usize,
+    /// The value's first token, when it is a quoted string (decoded).
+    string: Option<String>,
+    /// The first `var(` left in the value.
+    var: Option<Range<usize>>,
+}
+
 /// The token checks on the processed text.
 struct Walk<'a, 'p> {
     text: &'a Text,
     pack: &'a Pack<'p>,
-    colors: bool,
+    /// `var(--yasb-…)` of a system colour is kept: `system_colors: true`
+    /// and the import is there.
+    system: bool,
     found: &'a mut Found,
     tokens: usize,
     stop: bool,
+    /// One per open `{ … }` block, innermost last.
+    decls: Vec<Decl>,
 }
 
 impl Walk<'_, '_> {
@@ -871,13 +1010,22 @@ impl Walk<'_, '_> {
             (rule, args)
         };
         self.found.push(rule, self.text.offset(start), args);
-        if self.found.full() {
-            self.stop = true;
+    }
+
+    /// Whether a token at this level is part of a declaration's value.
+    fn in_value(&self, level: Level) -> bool {
+        match level {
+            Level::Value => true,
+            Level::Declarations => self.decls.last().is_some_and(|d| d.colon),
+            Level::Top | Level::Other => false,
         }
     }
 
     /// Checks the tokens of one block level and returns them.
-    fn block<'i>(&mut self, p: &mut Parser<'i>, depth: usize) -> Vec<Token<'i>> {
+    fn block<'i>(&mut self, p: &mut Parser<'i>, depth: usize, level: Level) -> Vec<Token<'i>> {
+        if level == Level::Declarations {
+            self.decls.push(Decl::default());
+        }
         let mut kids = Vec::new();
         let mut slash: Option<usize> = None;
         while !self.stop {
@@ -901,7 +1049,13 @@ impl Walk<'_, '_> {
             } else {
                 slash = None;
             }
-            self.token(&token, start, end);
+            let inner = match token {
+                Token::CurlyBracketBlock if !self.in_value(level) => Level::Declarations,
+                _ if self.in_value(level) => Level::Value,
+                _ => Level::Other,
+            };
+            let named = level == Level::Declarations && self.declare(&token, start, end);
+            self.token(&token, start, end, named);
             if matches!(
                 token,
                 Token::Function(_)
@@ -909,14 +1063,84 @@ impl Walk<'_, '_> {
                     | Token::SquareBracketBlock
                     | Token::CurlyBracketBlock
             ) {
-                self.nested(p, &token, start, depth);
+                self.nested(p, &token, start, depth, (level, inner));
             }
             kids.push(token);
+        }
+        if level == Level::Declarations {
+            self.end_declaration();
+            self.decls.pop();
         }
         kids
     }
 
-    fn nested<'i>(&mut self, p: &mut Parser<'i>, token: &Token<'i>, start: usize, depth: usize) {
+    /// Follows a token of a declaration list; true when it is the
+    /// property name.
+    fn declare(&mut self, token: &Token<'_>, start: usize, end: usize) -> bool {
+        if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
+            return false;
+        }
+        if *token == Token::Semicolon {
+            self.end_declaration();
+            if let Some(d) = self.decls.last_mut() {
+                *d = Decl::default();
+            }
+            return false;
+        }
+        let Some(d) = self.decls.last_mut() else {
+            return false;
+        };
+        let first = !d.started;
+        d.started = true;
+        if d.colon {
+            d.value_tokens += 1;
+            if let (1, Token::QuotedString(s)) = (d.value_tokens, token) {
+                d.string = Some(s.to_string());
+            }
+            false
+        } else if *token == Token::Colon {
+            d.colon = true;
+            false
+        } else if let (true, Token::Ident(name)) = (first, token) {
+            d.name = Some((name.to_string(), start..end));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The checks that need the whole declaration: L5-008's `text` value
+    /// and L5-013.
+    fn end_declaration(&mut self) {
+        let Some(d) = self.decls.last_mut() else {
+            return;
+        };
+        let d = std::mem::take(d);
+        if let Some((name, r)) = &d.name
+            && qproperty(name).as_deref() == Some("text")
+        {
+            let ok = d.colon && d.value_tokens == 1 && d.string.as_deref().is_some_and(glyph_text);
+            if !ok {
+                self.hit("L5-008", r.start, r.end, vec![("property", clip(name))]);
+            }
+        }
+        if let Some(r) = &d.var {
+            let mut args = vec![("name", clip(&self.text.s[r.clone()]))];
+            if let Some((name, _)) = &d.name {
+                args.push(("property", clip(name)));
+            }
+            self.hit("L5-013", r.start, r.start, args);
+        }
+    }
+
+    fn nested<'i>(
+        &mut self,
+        p: &mut Parser<'i>,
+        token: &Token<'i>,
+        start: usize,
+        depth: usize,
+        (level, inner_level): (Level, Level),
+    ) {
         if depth + 1 > MAX_DEPTH {
             self.hit("L5-012", start, start, problem("depth"));
             self.stop = true;
@@ -925,7 +1149,7 @@ impl Walk<'_, '_> {
         let mut inner = Vec::new();
         let mut inner_end = 0;
         let _ = p.parse_nested_block(|q| {
-            inner = self.block(q, depth + 1);
+            inner = self.block(q, depth + 1, inner_level);
             inner_end = q.position().byte_index();
             Ok::<(), ParseError<()>>(())
         });
@@ -937,11 +1161,12 @@ impl Walk<'_, '_> {
             self.hit("L5-005", start, start + 1, problem("unclosed"));
         }
         if let Token::Function(name) = token {
-            self.function(name, &inner, start, end);
+            self.function(name, &inner, start, end, level);
         }
     }
 
-    fn token(&mut self, token: &Token<'_>, start: usize, end: usize) {
+    /// `named`: the token is a declaration's property name.
+    fn token(&mut self, token: &Token<'_>, start: usize, end: usize, named: bool) {
         match token {
             Token::Comment(_) => self.hit("L5-011", start, end, problem("comment")),
             Token::BadUrl(_) | Token::BadString(_) => {
@@ -968,11 +1193,14 @@ impl Walk<'_, '_> {
                 self.url(u, start, end);
             }
             Token::Ident(name) => {
-                let lower = name.to_ascii_lowercase();
-                let prop = lower
-                    .strip_prefix("-qproperty-")
-                    .or_else(|| lower.strip_prefix("qproperty-"));
-                if prop.is_some_and(|p| !QPROPERTIES.contains(&p)) {
+                // A property name `qproperty-text` is judged with its value
+                // when the declaration ends.
+                let allowed = match qproperty(name).as_deref() {
+                    None => true,
+                    Some("text") => named,
+                    Some(p) => QPROPERTIES.contains(&p),
+                };
+                if !allowed {
                     self.hit("L5-008", start, end, vec![("property", clip(name))]);
                 }
             }
@@ -1022,7 +1250,14 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn function(&mut self, name: &str, inner: &[Token<'_>], start: usize, end: usize) {
+    fn function(
+        &mut self,
+        name: &str,
+        inner: &[Token<'_>],
+        start: usize,
+        end: usize,
+        level: Level,
+    ) {
         let lower = name.to_ascii_lowercase();
         if !FUNCTIONS.contains(&lower.as_str()) {
             let own = start + name.len() + 1;
@@ -1039,16 +1274,30 @@ impl Walk<'_, '_> {
                 _ => self.hit("L5-006", start, end, problem("shape")),
             }
         } else if lower == "var" {
-            let ok =
-                name == "var" && self.colors && matches!(inner, [Token::Ident(n)] if is_color(n));
-            if !ok {
-                let text = clip(&self.text.s[start..end]);
+            if !self.in_value(level) {
+                // Outside a value it can't be removed with a declaration.
                 self.hit(
                     "L5-009",
                     start,
                     end,
-                    vec![("problem", "undefined".to_owned()), ("name", text)],
+                    vec![
+                        ("problem", "outside_value".to_owned()),
+                        ("name", clip(&self.text.s[start..end])),
+                    ],
                 );
+                return;
+            }
+            let kept =
+                name == "var" && self.system && matches!(inner, [Token::Ident(n)] if is_color(n));
+            // An inner `var(` is seen first; the outer one encloses it and
+            // takes its place (PR 18 review finding 3).
+            if !kept
+                && let Some(d) = self.decls.last_mut()
+                && d.var
+                    .as_ref()
+                    .is_none_or(|r| (start..end).contains(&r.start))
+            {
+                d.var = Some(start..end);
             }
         }
     }
@@ -1064,6 +1313,22 @@ impl Walk<'_, '_> {
             );
         }
     }
+}
+
+/// The property a `qproperty-` / `-qproperty-` name sets, in lower case.
+fn qproperty(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    lower
+        .strip_prefix("-qproperty-")
+        .or_else(|| lower.strip_prefix("qproperty-"))
+        .map(str::to_owned)
+}
+
+/// L5-008: a `qproperty-text` value an icon font draws: empty, or at most
+/// `MAX_GLYPHS` characters, each in a Private Use Area.
+fn glyph_text(s: &str) -> bool {
+    let pua = |c: char| matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}');
+    s.chars().count() <= MAX_GLYPHS && s.chars().all(pua)
 }
 
 fn url_problem(value: &str, pack: &Pack<'_>) -> Option<&'static str> {
