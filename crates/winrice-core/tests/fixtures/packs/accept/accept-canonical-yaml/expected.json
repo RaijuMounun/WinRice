@@ -1,0 +1,1 @@
+{"pack":"ok","findings":[],"components":{"bar":{"verdict":"ok","findings":["DP-001@config.yaml:10","L4-001@config.yaml:2","L4-011@config.yaml:31"]}},"outputs":"expected/"}

@@ -5,6 +5,7 @@
 //! Built step by step in M2; [`RULES`] lists the rules implemented so far, and
 //! the fixture tests fail if one of them has no fixture (spec 004 §10.4).
 
+mod canon;
 mod cost;
 mod css;
 mod deprecation;
@@ -200,6 +201,64 @@ fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
     out.push(f);
 }
 
+/// Reads a canonical `config.yaml` back through WinRice's front door and
+/// writes it again, without the header line: guarantees 1 and 2 of spec
+/// 004 §7.3 hold when this equals the text after its first line. For tests
+/// over the fixture catalogue (§10.4).
+///
+/// # Errors
+/// The L2 rule ids that refused the text.
+#[doc(hidden)]
+pub fn reread_config(text: &str) -> Result<String, Vec<&'static str>> {
+    let tree =
+        yaml::read(text.as_bytes()).map_err(|p| p.iter().map(|p| p.rule).collect::<Vec<_>>())?;
+    let again = canon::yaml(&tree, "", "", "");
+    Ok(again
+        .split_once('\n')
+        .map_or(String::new(), |(_, body)| body.to_owned()))
+}
+
+/// The canonical `config.yaml` of both variants (spec 004 §7.1). L4-002
+/// has set `update_check: false` on the tree. Each output goes through
+/// WinRice's own size limit and YAML front door again (guarantee 1, §7.3):
+/// escapes can make it larger than the pack's text, so one that fails
+/// rejects the component rather than reach YASB (PR 20 review findings 2
+/// and 4).
+fn outputs(
+    pack: &paths::Pack<'_>,
+    with: &yaml::Node,
+    without: &yaml::Node,
+    out: &mut report::Builder,
+) -> report::Outputs {
+    let name = pack.manifest.name.get("en").map_or("", String::as_str);
+    let mut write = |tree: &yaml::Node, variant: &str| {
+        let text = canon::yaml(tree, name, &pack.manifest.version, &pack.me.id);
+        let refused = if text.len() > files::MAX_CONFIG {
+            Some(
+                Finding::new("L1-007", Severity::Error)
+                    .arg("bytes", text.len())
+                    .arg("max", files::MAX_CONFIG),
+            )
+        } else {
+            yaml::read(text.as_bytes())
+                .err()
+                .and_then(|p| p.first().map(|p| Finding::new(p.rule, Severity::Error)))
+        };
+        if let Some(f) = refused {
+            out.push(
+                f.component(&pack.me.id)
+                    .file("config.yaml")
+                    .arg("output", variant),
+            );
+        }
+        text
+    };
+    report::Outputs {
+        config_with: write(with, "with"),
+        config_without: write(without, "without"),
+    }
+}
+
 /// A component that uses a rejected one through `${COMPONENT:<id>}` is
 /// rejected too (L4-025, spec 004 §2.2), and so on along a chain.
 fn rejected_refs(refs: &[(String, paths::Ref)], out: &mut report::Builder) {
@@ -260,6 +319,8 @@ fn policy_layer(
     }
     let mut without = with.clone();
     policy::strip(&mut without);
+    let written = outputs(pack, &with, &without, out);
+    out.outputs.insert(id.to_owned(), written);
     for h in found.hits {
         push_hit(out, id, h);
     }
@@ -471,6 +532,78 @@ mod tests {
                 .all(|f| f.component.as_deref() == Some("bar")
                     && f.file.as_deref() == Some("config.yaml"))
         );
+    }
+
+    /// PR 20 review findings 2 and 4: an output WinRice's own front door
+    /// would refuse rejects the component.
+    #[test]
+    fn an_output_the_front_door_refuses_rejects() {
+        let m = manifest();
+        let t = PackTree { entries: vec![] };
+        let pack = paths::Pack {
+            tree: &t,
+            manifest: &m,
+            me: &m.components[0],
+        };
+        let node = |value| yaml::Node {
+            value,
+            line: 1,
+            column: 1,
+        };
+        let map = |k: &str, v| node(yaml::Value::Map(vec![(k.to_owned(), v)]));
+        let run = |with: &yaml::Node, without: &yaml::Node| {
+            let mut out = report::Builder::default();
+            let o = outputs(&pack, with, without, &mut out);
+            let found: Vec<String> = out
+                .findings
+                .iter()
+                .map(|f| format!("{} {:?}", f.rule, f.args))
+                .collect();
+            (o, found)
+        };
+        let small = map("a", node(yaml::Value::Int(1)));
+        let (o, found) = run(&small, &small);
+        assert!(found.is_empty(), "{found:?}");
+        assert!(o.config_with.ends_with("\"a\": 1\n"));
+        // Each é becomes six bytes: under the limit as text, over it out.
+        let big = map(
+            "a",
+            node(yaml::Value::Str("é".repeat(files::MAX_CONFIG / 5))),
+        );
+        let (_, found) = run(&big, &small);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("L1-007") && found[0].contains("\"with\""),
+            "{found:?}"
+        );
+        // Exactly at the limit is fine.
+        let header = o.config_with.len() - "\"a\": 1\n".len();
+        // Filled with strings under L2-011's scalar limit, each an item
+        // line `  - "…"` of seven bytes plus the string.
+        let filled = |extra: usize| {
+            let mut left = files::MAX_CONFIG - header - "\"a\":\n".len() + extra;
+            let mut items = Vec::new();
+            while left > 0 {
+                let take = left.min(60_007);
+                assert!(take >= 7, "{take}");
+                items.push(node(yaml::Value::Str("x".repeat(take - 7))));
+                left -= take;
+            }
+            map("a", node(yaml::Value::Seq(items)))
+        };
+        let (o, found) = run(&small, &filled(0));
+        assert_eq!(o.config_without.len(), files::MAX_CONFIG);
+        assert!(found.is_empty(), "{found:?}");
+        let (_, found) = run(&small, &filled(1));
+        assert!(found[0].contains("\"without\""), "{found:?}");
+        // More nodes than L2-011 allows.
+        let many = map(
+            "a",
+            node(yaml::Value::Seq(vec![node(yaml::Value::Int(1)); 60_000])),
+        );
+        let (_, found) = run(&small, &many);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("L2-011"), "{found:?}");
     }
 
     /// L5 reads `styles.css` up to its size limit (L1-007 covers the rest) and

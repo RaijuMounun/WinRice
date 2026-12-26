@@ -112,6 +112,19 @@ pub struct ComponentReport {
     pub commands_digest: Option<String>,
     /// Widget instances that lose something without commands (spec 004 §6.2).
     pub widgets_losing: Vec<Losing>,
+    /// The canonical outputs (spec 004 §7); `None` for a rejected component
+    /// or one with no YASB config.
+    pub outputs: Option<Outputs>,
+}
+
+/// WinRice's canonical files for one component, as templates whose
+/// `${COMPONENT…}` placeholders spec 005 fills (spec 004 §7.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Outputs {
+    /// `config.yaml` with commands.
+    pub config_with: String,
+    /// `config.yaml` without commands (identical when there are none).
+    pub config_without: String,
 }
 
 /// What a command-list entry does (spec 004 §6.1).
@@ -229,6 +242,8 @@ pub struct Builder {
     pub collection: Vec<String>,
     /// Per component id.
     pub commands: BTreeMap<String, Commands>,
+    /// Canonical outputs per component id.
+    pub outputs: BTreeMap<String, Outputs>,
     /// Components rejected by an error that isn't listed (past a layer's
     /// cap, spec 004 §5.7).
     pub rejected: BTreeSet<String>,
@@ -280,6 +295,11 @@ impl Builder {
                         commands: cmds.list,
                         commands_digest: cmds.digest,
                         widgets_losing: cmds.losing,
+                        outputs: if verdict == Verdict::Rejected {
+                            None
+                        } else {
+                            self.outputs.remove(&c.id)
+                        },
                     }
                 })
                 .collect(),
