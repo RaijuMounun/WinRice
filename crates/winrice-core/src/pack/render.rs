@@ -4,8 +4,10 @@
 //! real folders before planning, so the plan hash covers the final bytes;
 //! `winrice validate --emit` renders with a stand-in (spec 004 §11).
 //!
-//! The templates only hold placeholders L4-025 and L4-026 checked, and
-//! `url()` targets L5-006 checked, so rendering is plain substitution. What
+//! The templates only hold placeholders L4-025 and L4-026 checked (L4-026
+//! refuses one in a map key), and `url()` targets L5-006 checked, so
+//! rendering is plain substitution; the YAML header comment, which names
+//! the pack as written, is left alone. What
 //! it must check is the folder: YASB reads the rendered text with regexes
 //! again, so a folder that holds `//` (its comment regex strips to the end
 //! of the line), `/*`, a quote, a parenthesis (its `url()` regex), `$` (a
@@ -50,7 +52,15 @@ pub fn render(
     me: &str,
     folder: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Outputs, RenderError> {
-    let yaml = |t: &str| fill(t, me, folder, |p| yaml_text(&p));
+    // The header comment names the pack as its author wrote it; it is
+    // never rendered (PR 22 review finding 1).
+    let yaml = |t: &str| {
+        let (head, body) = match t.split_once('\n') {
+            Some((h, b)) if h.starts_with('#') => (&t[..=h.len()], b),
+            _ => ("", t),
+        };
+        fill(body, me, folder, |p| yaml_text(&p)).map(|b| format!("{head}{b}"))
+    };
     Ok(Outputs {
         config_with: yaml(&outputs.config_with)?,
         config_without: yaml(&outputs.config_without)?,
@@ -99,7 +109,8 @@ fn fill(
 fn checked(path: &str) -> Result<String, RenderError> {
     let p = path.replace('\\', "/");
     let b = p.as_bytes();
-    let drive = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';
+    // `X:/…`; `X:/` alone ends with `/`, which is refused below.
+    let drive = matches!(b, [d, b':', b'/', ..] if d.is_ascii_alphabetic());
     let bad = !drive
         || p.ends_with('/')
         || p.contains("//")
