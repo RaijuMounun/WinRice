@@ -5,6 +5,7 @@
 //! Built step by step in M2; [`RULES`] lists the rules implemented so far, and
 //! the fixture tests fail if one of them has no fixture (spec 004 §10.4).
 
+mod canon;
 mod cost;
 mod css;
 mod deprecation;
@@ -200,6 +201,37 @@ fn push_hit(out: &mut report::Builder, id: &str, h: schema::Hit) {
     out.push(f);
 }
 
+/// Reads a canonical `config.yaml` back through WinRice's front door and
+/// writes it again, without the header line: guarantees 1 and 2 of spec
+/// 004 §7.3 hold when this equals the text after its first line. For tests
+/// over the fixture catalogue (§10.4).
+///
+/// # Errors
+/// The L2 rule ids that refused the text.
+#[doc(hidden)]
+pub fn reread_config(text: &str) -> Result<String, Vec<&'static str>> {
+    let tree =
+        yaml::read(text.as_bytes()).map_err(|p| p.iter().map(|p| p.rule).collect::<Vec<_>>())?;
+    let again = canon::yaml(&tree, "", "", "");
+    Ok(again
+        .split_once('\n')
+        .map_or(String::new(), |(_, body)| body.to_owned()))
+}
+
+/// The canonical `config.yaml` of both variants (spec 004 §7.1).
+fn outputs(pack: &paths::Pack<'_>, with: &yaml::Node, without: &yaml::Node) -> report::Outputs {
+    let name = pack.manifest.name.get("en").map_or("", String::as_str);
+    let write = |tree: &yaml::Node| {
+        let mut t = tree.clone();
+        canon::no_update_check(&mut t);
+        canon::yaml(&t, name, &pack.manifest.version, &pack.me.id)
+    };
+    report::Outputs {
+        config_with: write(with),
+        config_without: write(without),
+    }
+}
+
 /// A component that uses a rejected one through `${COMPONENT:<id>}` is
 /// rejected too (L4-025, spec 004 §2.2), and so on along a chain.
 fn rejected_refs(refs: &[(String, paths::Ref)], out: &mut report::Builder) {
@@ -260,6 +292,8 @@ fn policy_layer(
     }
     let mut without = with.clone();
     policy::strip(&mut without);
+    out.outputs
+        .insert(id.to_owned(), outputs(pack, &with, &without));
     for h in found.hits {
         push_hit(out, id, h);
     }

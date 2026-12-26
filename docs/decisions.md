@@ -23,6 +23,15 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-26: M2 step 7c, details decided while writing the canonical YAML
+
+Reversible details within spec 004 §7.1; listed in the PR for the user to check.
+- **Header without a commit:** the line names the pack's English name, its version and the component, each as an escaped YAML string, so a name can't end the comment line. The commit is unknown until packs are fetched (M4); spec 005 can add it when it renders the templates.
+- **Layout:** a map inside a sequence starts on the `- ` line (`- "k": "v"`), a sequence inside a sequence too (`- - 1`); a collection under a key goes on the next lines, two spaces in, sequences included. `update_check: false` replaces the pack's value in place, or goes last.
+- **Escapes:** `\xXX` only for ASCII control characters and DEL; every non-ASCII character is `\uXXXX` or `\UXXXXXXXX`. Floats use Rust's shortest round-trip text, with `.0` added and the exponent signed (`1.0e+300`). Infinities and NaN can't reach the output (L2-014 refuses them) but have their PyYAML forms.
+- **The report carries the outputs** (`outputs.config_with`, `config_without`), so `--json` prints them; `None` for a rejected component. The CSS outputs come in 7d.
+- **Catalogue checks:** every output of every fixture (100 now) is ASCII, has one header comment and no other, has `update_check: false`, and reads back through WinRice's front door to the same bytes (guarantees 1, 2, 4). Two fixtures compare their outputs byte for byte (`accept-canonical-yaml`, `strip-customwidget-only-widget`). Still to do in M2: the PyYAML harness (guarantee 3, step 8) and §13's walk of the without-commands output for command keys.
+
 ## 2026-12-26: M2 step 7b, details decided while implementing L6
 
 Reversible details within spec 004 §5.8; listed in the PR for the user to check.

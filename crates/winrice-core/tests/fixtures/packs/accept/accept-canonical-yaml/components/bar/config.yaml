@@ -1,0 +1,31 @@
+# A comment WinRice drops.
+watch_stylesheet: yes
+bars:
+  main:
+    enabled: true
+    screens: ['*']
+    class_name: yasb-bar
+    alignment:
+      position: top
+      center: false
+    animation:
+      enabled: true
+      duration: 400
+    dimensions:
+      width: "100%"
+      height: 32
+    padding: {top: 4, left: 0, bottom: 4, right: 0}
+    widgets:
+      left: [clock]
+      center: []
+      right: ["clock"]
+widgets:
+  clock:
+    type: yasb.clock.ClockWidget
+    options:
+      label: "<span>\uf017</span> {%H:%M} – Saat"
+      label_alt: 'Tarih: {%d.%m.%Y}'
+      update_interval: 1000
+      callbacks:
+        on_left: toggle_label
+        on_right: "exec cmd /c taskmgr"
