@@ -1,0 +1,11 @@
+bars:
+  main:
+    animation:
+      duration: 1500
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"

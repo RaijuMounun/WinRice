@@ -96,6 +96,8 @@ const QPROPERTIES: [&str; 10] = [
     "alignment",
     "focuspolicy",
 ];
+/// L6-004: the longest CSS transition, in milliseconds (spec 004 §4).
+const MAX_TRANSITION_MS: f64 = 1_000.0;
 /// L5-008: at most this many characters in a `qproperty-text` value.
 const MAX_GLYPHS: usize = 4;
 /// L5-006.
@@ -971,6 +973,8 @@ struct Decl {
     string: Option<String>,
     /// The first `var(` left in the value.
     var: Option<Range<usize>>,
+    /// L6-004: a time was seen in this comma-separated item of the value.
+    timed: bool,
 }
 
 /// The token checks on the processed text.
@@ -1096,6 +1100,23 @@ impl Walk<'_, '_> {
             d.value_tokens += 1;
             if let (1, Token::QuotedString(s)) = (d.value_tokens, token) {
                 d.string = Some(s.to_string());
+            }
+            if *token == Token::Comma {
+                d.timed = false;
+            }
+            // L6-004: every `transition-duration` time, and in `transition`
+            // the first time of each item (the second is the delay).
+            let over = time_ms(token).filter(|_| {
+                let first = !std::mem::replace(&mut d.timed, true);
+                let prop = d.name.as_ref().map(|(n, _)| n.to_ascii_lowercase());
+                match prop.as_deref() {
+                    Some("transition-duration") => true,
+                    Some("transition") => first,
+                    _ => false,
+                }
+            });
+            if let Some(ms) = over.filter(|&ms| ms > MAX_TRANSITION_MS) {
+                self.hit("L6-004", start, end, vec![("ms", ms.to_string())]);
             }
             false
         } else if *token == Token::Colon {
@@ -1312,6 +1333,22 @@ impl Walk<'_, '_> {
                 vec![("problem", p.to_owned()), ("url", clip(value))],
             );
         }
+    }
+}
+
+/// A time token in milliseconds (`200ms`, `0.2s`, any case of the unit).
+fn time_ms(token: &Token<'_>) -> Option<f64> {
+    let Token::Dimension { value, unit, .. } = token else {
+        return None;
+    };
+    // Scaled in f32, the token's own precision, so `1.1s` is 1100 and not
+    // 1100.000023841858 (PR 19 review finding 2).
+    if unit.eq_ignore_ascii_case("ms") {
+        Some(f64::from(*value))
+    } else if unit.eq_ignore_ascii_case("s") {
+        Some(f64::from(*value * 1000.0))
+    } else {
+        None
     }
 }
 

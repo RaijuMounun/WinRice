@@ -10,4 +10,4 @@ widgets:
       class_name: "c"
       exec_options:
         run_cmd: "powershell -c Get-Date"
-        run_interval: 5000
+        run_interval: 60000

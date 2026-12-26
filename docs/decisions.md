@@ -23,6 +23,22 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-26: M2 step 7b, details decided while implementing L6
+
+Reversible details within spec 004 §5.8; listed in the PR for the user to check.
+- **L6-005 units come from YASB's source, not the schema:** the schema has no unit for `update_interval`. YASB 2.0.9 hands it to a `QTimer` as milliseconds for battery, clock, CPU, GPU, Libre Hardware Monitor, memory, traffic and Wi-Fi, and uses seconds for the other 10 types. Both lists are in `cost.rs`; a test fails when the pinned schema gives `update_interval` to a type in neither. Spec 004 §5.8 corrected to say so. CPU, memory and GPU are counted as milliseconds from their schema bounds (minimum 1,000 or 2,000, maximum 60,000): their workers were not in the source copy read, and the schema minimum means the warning can't fire for them anyway.
+- **0 gets no warning:** YASB starts no timer for 0 (`start_timer` needs a positive interval), for `update_interval` and `CustomWidget` `run_interval` alike.
+- **L6-002 grouper nesting** counts the outermost grouper as 1, so 4 groupers inside each other pass and 5 fail; one finding, at the deepest grouper. Widget instances are the entries of `widgets`, used or not.
+- **L6-004** reads `transition-duration` (every time) and `transition` (the first time of each comma-separated item; the second is the delay), units `ms` and `s` in any case, after `var()` substitution. It runs inside L5's walk and shares its findings cap.
+- **L6 on the config runs when L3 passed**, before L4, on the tree after DP.
+- **Gallery:** the 73 themes give one L6 finding: a `CustomWidget` `run_interval` of 3,000 ms (warning). No L6 error, before or after the review fixes.
+- **PR 19 review (Sonnet, 1 important, 3 nits, all fixed with a failing test first):**
+  - L6-002 also counts the widgets YASB builds from the bars. YASB builds one per reference (`widget_builder.py`, `grouper.py`), so a grouper reused 200 times at each of 4 levels passed with 5 entries, though it builds 200^5 widgets. The count saturates. Spec 004 §5.8 now says what "widget instances" counts.
+  - A transition time is scaled in f32 (`1.1s` reads as 1100).
+  - `run_once: true` gets no L6-005 warning.
+  - The CPU, memory and GPU workers are in the source copy (`services/*/..._api.py`) and count milliseconds; the earlier note that they weren't there was wrong.
+  - A test now checks each type's unit one by one.
+
 ## 2026-12-26: M2 step 7 starts; `:root` blocks follow YASB
 
 - **Decided by the user:** WinRice's CSS output drops a whole `:root { … }` block, as YASB 2.0.9 does, instead of keeping its non-variable declarations (spec 004 §7.2 said they stay). Those declarations never reach Qt under YASB, so keeping them would change how the theme draws, and L5-011 already refuses `:root {` in the output. New L5-014 (`info`) names each one. Spec 004 §5.7 and §7.2 amended.

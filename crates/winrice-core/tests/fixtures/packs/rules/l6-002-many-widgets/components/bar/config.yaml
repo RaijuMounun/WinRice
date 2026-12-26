@@ -1,0 +1,521 @@
+bars:
+  main:
+    widgets:
+      left: ["w0"]
+widgets:
+  w0:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w1:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w2:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w3:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w4:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w5:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w6:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w7:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w8:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w9:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w10:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w11:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w12:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w13:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w14:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w15:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w16:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w17:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w18:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w19:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w20:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w21:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w22:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w23:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w24:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w25:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w26:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w27:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w28:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w29:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w30:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w31:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w32:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w33:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w34:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w35:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w36:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w37:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w38:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w39:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w40:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w41:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w42:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w43:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w44:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w45:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w46:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w47:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w48:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w49:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w50:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w51:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w52:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w53:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w54:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w55:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w56:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w57:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w58:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w59:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w60:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w61:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w62:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w63:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w64:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w65:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w66:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w67:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w68:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w69:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w70:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w71:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w72:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w73:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w74:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w75:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w76:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w77:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w78:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w79:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w80:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w81:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w82:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w83:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w84:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w85:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w86:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w87:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w88:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w89:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w90:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w91:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w92:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w93:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w94:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w95:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w96:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w97:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w98:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w99:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w100:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w101:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w102:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w103:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w104:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w105:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w106:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w107:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w108:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w109:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w110:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w111:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w112:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w113:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w114:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w115:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w116:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w117:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w118:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w119:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w120:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w121:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w122:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w123:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w124:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w125:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w126:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w127:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
+  w128:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"

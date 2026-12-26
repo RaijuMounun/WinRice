@@ -1,0 +1,33 @@
+bars:
+  b0:
+    widgets:
+      left: ["w"]
+  b1:
+    widgets:
+      left: ["w"]
+  b2:
+    widgets:
+      left: ["w"]
+  b3:
+    widgets:
+      left: ["w"]
+  b4:
+    widgets:
+      left: ["w"]
+  b5:
+    widgets:
+      left: ["w"]
+  b6:
+    widgets:
+      left: ["w"]
+  b7:
+    widgets:
+      left: ["w"]
+  b8:
+    widgets:
+      left: ["w"]
+widgets:
+  w:
+    type: "yasb.clock.ClockWidget"
+    options:
+      label: "x"
