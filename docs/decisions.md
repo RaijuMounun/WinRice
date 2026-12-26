@@ -23,6 +23,37 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-26: M2 step 7d, the canonical CSS
+
+Reversible details within spec 004 §7.2 and §7.3; listed in the PR for the user to check.
+- **Encoding:** checked in YASB 2.0.9's source, the step §7.2 requires.
+  - `config.py` opens `config.yaml` with `open(path, encoding="utf-8")`, and `css_processor.py` opens `styles.css` the same way. That is strict UTF-8, and a BOM is not stripped: it would be a U+FEFF character.
+  - So the CSS output may hold non-ASCII and is written without a BOM.
+  - An icon in `qproperty-text` is written as the character itself, not as an escape, so the 7a note that Qt may not decode escapes no longer matters.
+  - `config.yaml` stays ASCII (§7.1).
+- **Step 7 has five PRs:** 7d is the CSS output only; 7e renders the `${COMPONENT}` placeholders and adds `--emit` (§7.4, §11).
+- **Form:**
+  - Each token is written as the processed text has it, so numbers, idents and `#RRGGBBAA` stay as written.
+  - A quoted string is written again by cssparser from its value.
+  - A run of whitespace becomes one space. There is a space before `{` and inside a non-empty `{ … }`.
+  - One top-level rule per line, and `url("…")` is always quoted.
+  - The import goes first when it is kept. The colours stand-in is only a comment and a `:root` block, so nothing of it is left to drop.
+- **What is left out:**
+  - L5-013 leaves out its declaration, from the first token to the `;` or the block's end.
+  - L5-014's blocks are out because the model is taken after YASB's `:root` step.
+- **Self-check (guarantees 1 and 2):**
+  - The output is read again by L5, with the `url()` targets as the pack wrote them. It must give no finding and the same bytes; otherwise the component is rejected with L5-011 `problem=output`.
+  - The writer also refuses `url(` or `${` outside a `url()` target. YASB's `_resolve_urls` regex reads inside strings, and spec 005's rendering would read a placeholder there.
+  - The gallery run (73 themes) gives no `problem=output`.
+- **L5-006 also refuses** parentheses, `'` and whitespace in a target. YASB's `url\(([\"']?)([^)]+?)\1\)` would cut `url("a)b.png")` short and resolve the cut path. No gallery theme uses these characters.
+- **PR 21 review fixes (red test first):**
+  - Whitespace is dropped only at the start of a block or a line, which a flag tracks; the last character written may belong to an escape (`.a\( .b`).
+  - The self-check also compares the token streams of the model and of the output's model, ignoring only the whitespace the writer leaves out. So a writer change of meaning is caught: `\` before a line break would have become an escaped space.
+  - The output is held to the 1 MiB `styles.css` limit (L1-007), as PR 20 did for YAML.
+- **For 7e:**
+  - Rendering must refuse a folder path that holds `//`, `/*`, a quote or a parenthesis, or a backslash left after the slash rewrite. YASB strips `//…` to the end of the line, so a UNC path would break.
+  - YASB's `-qproperty-` and `#RRGGBBAA` regexes can also fire inside strings. §7.2 leaves them to YASB, and step 8's differential harness covers them.
+
 ## 2026-12-26: M2 step 7c, details decided while writing the canonical YAML
 
 Reversible details within spec 004 §7.1; listed in the PR for the user to check.

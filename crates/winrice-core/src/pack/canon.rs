@@ -181,6 +181,220 @@ fn quoted(s: &str) -> String {
     out
 }
 
+/// How `css` writes `url()` targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Urls {
+    /// As the pack wrote them, relative to the component: what WinRice's
+    /// own front door reads back.
+    Relative,
+    /// `${COMPONENT}/<path>`, for spec 005 to render (spec 004 §7.4).
+    Template,
+}
+
+/// The canonical `styles.css` (spec 004 §7.2) of a checked model: the
+/// tokens as the model has them, a quoted string written again from its
+/// value (so an icon is the character itself, not an escape), a run of
+/// whitespace as one space, one top-level rule per line, `url()` as
+/// `url("…")`, and the `yasb_colors.css` import first when it is kept.
+/// `None` when the model holds `url(` or `${` outside a `url()`
+/// target, which YASB's URL rewrite or spec 005's rendering would read.
+/// (A comment or a bad token can't be in a checked model: L5-005 and
+/// L5-011 refuse them, and the self-check would see one.)
+pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
+    let mut out = String::new();
+    if import {
+        out.push_str("@import \"yasb_colors.css\";\n");
+    }
+    let mut p = cssparser::Parser::new(model);
+    css_block(&mut p, &mut out, true, urls).ok()?;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn css_block(
+    p: &mut cssparser::Parser<'_>,
+    out: &mut String,
+    top: bool,
+    urls: Urls,
+) -> Result<(), ()> {
+    use cssparser::Token;
+    let mut space = false;
+    // At the start of a block or a top-level line, where whitespace says
+    // nothing. Decided by what was written, never by the last character of
+    // `out`, which may belong to an escape (PR 21 review finding 1).
+    let mut fresh = true;
+    loop {
+        let at = p.position();
+        let Ok(token) = p.next_including_whitespace_and_comments() else {
+            return Ok(());
+        };
+        let token = token.clone();
+        if matches!(token, Token::WhiteSpace(_)) {
+            space = true;
+            continue;
+        }
+        // `a {`: one space before a block's brace, too.
+        let spaced = std::mem::take(&mut space) || token == Token::CurlyBracketBlock;
+        let was_fresh = std::mem::replace(&mut fresh, false);
+        if spaced && !was_fresh {
+            out.push(' ');
+        }
+        match &token {
+            Token::UnquotedUrl(u) => url(u, urls, out),
+            Token::Function(name) if name.eq_ignore_ascii_case("url") => {
+                let mut target = None;
+                let _ = p.parse_nested_block(|q| {
+                    target = url_target(q);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                url(&target.ok_or(())?, urls, out);
+            }
+            Token::QuotedString(s) => {
+                let mut t = String::new();
+                cssparser::serialize_string(s, &mut t).map_err(|_| ())?;
+                out.push_str(plain(&t)?);
+            }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                out.push_str(plain(p.slice_from(at))?);
+                let open = out.len();
+                let mut inner = Ok(());
+                let _ = p.parse_nested_block(|q| {
+                    inner = css_block(q, out, false, urls);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                inner?;
+                // `{ a: b; }`: a space inside the braces of a block that has
+                // something in it.
+                if token == Token::CurlyBracketBlock && out.len() > open {
+                    out.insert(open, ' ');
+                    out.push(' ');
+                }
+                out.push(match token {
+                    Token::CurlyBracketBlock => '}',
+                    Token::SquareBracketBlock => ']',
+                    _ => ')',
+                });
+                if top && token == Token::CurlyBracketBlock {
+                    out.push('\n');
+                    fresh = true;
+                }
+            }
+            Token::Semicolon if top => {
+                out.push_str(";\n");
+                fresh = true;
+            }
+            _ => out.push_str(plain(p.slice_from(at))?),
+        }
+    }
+}
+
+/// One entry of `css_tokens`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Item {
+    Space,
+    /// A function or bracket that opens a block; `true` for `{`.
+    Open(String, bool),
+    Close,
+    /// The end of a top-level rule.
+    Line,
+    Token(String),
+}
+
+/// The tokens of a model, nested blocks inline, keeping a run of
+/// whitespace only where `css` keeps it: after a token or a closed block,
+/// before a token or a block that isn't `{`. Equal for a model and the
+/// model of its output when `css` changed nothing but whitespace that
+/// says nothing (PR 21 review finding 2).
+pub(super) fn css_tokens(model: &str) -> Vec<Item> {
+    let mut flat = Vec::new();
+    tokens_of(&mut cssparser::Parser::new(model), true, &mut flat);
+    let keep = |prev: Option<&Item>, next: Option<&Item>| {
+        matches!(prev, Some(Item::Token(_) | Item::Close))
+            && matches!(next, Some(Item::Token(_) | Item::Open(_, false)))
+    };
+    let kept: Vec<bool> = (0..flat.len())
+        .map(|k| {
+            flat[k] != Item::Space || keep(k.checked_sub(1).map(|p| &flat[p]), flat.get(k + 1))
+        })
+        .collect();
+    flat.into_iter()
+        .zip(kept)
+        .filter_map(|(i, k)| k.then_some(i))
+        .collect()
+}
+
+fn tokens_of(p: &mut cssparser::Parser<'_>, top: bool, out: &mut Vec<Item>) {
+    use cssparser::Token;
+    while let Ok(t) = p.next_including_whitespace_and_comments() {
+        let t = t.clone();
+        match &t {
+            Token::WhiteSpace(_) => out.push(Item::Space),
+            Token::UnquotedUrl(u) => out.push(Item::Token(format!("url {u}"))),
+            Token::Function(n) if n.eq_ignore_ascii_case("url") => {
+                let mut target = None;
+                let _ = p.parse_nested_block(|q| {
+                    target = url_target(q);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                out.push(Item::Token(format!("url {}", target.unwrap_or_default())));
+            }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                out.push(Item::Open(format!("{t:?}"), t == Token::CurlyBracketBlock));
+                let _ = p.parse_nested_block(|q| {
+                    tokens_of(q, false, out);
+                    Ok::<(), cssparser::ParseError<()>>(())
+                });
+                out.push(Item::Close);
+                if top && t == Token::CurlyBracketBlock {
+                    out.push(Item::Line);
+                }
+            }
+            Token::Semicolon if top => {
+                out.push(Item::Token(";".to_owned()));
+                out.push(Item::Line);
+            }
+            _ => out.push(Item::Token(format!("{t:?}"))),
+        }
+    }
+}
+
+/// The quoted string of a `url("…")` L5-006 accepted.
+fn url_target(q: &mut cssparser::Parser<'_>) -> Option<String> {
+    match q.next() {
+        Ok(cssparser::Token::QuotedString(s)) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+/// Text that holds nothing YASB's `url()` rewrite or spec 005's
+/// placeholders would read.
+fn plain(s: &str) -> Result<&str, ()> {
+    if s.to_ascii_lowercase().contains("url(") || s.contains("${") {
+        Err(())
+    } else {
+        Ok(s)
+    }
+}
+
+/// A target L5-006 accepted: relative, under `assets/`, with no quote,
+/// backslash, parenthesis or space.
+fn url(target: &str, urls: Urls, out: &mut String) {
+    out.push_str("url(\"");
+    if urls == Urls::Template {
+        out.push_str("${COMPONENT}/");
+    }
+    out.push_str(target);
+    out.push_str("\")");
+}
+
 #[cfg(test)]
 #[path = "canon_tests.rs"]
 mod tests;

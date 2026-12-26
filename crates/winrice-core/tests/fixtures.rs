@@ -121,6 +121,14 @@ fn check(expected: &Value, report: &Report, dir: Option<&Path>) -> Vec<String> {
                     Err(_) => problems.push(format!("{}: missing {}", c.id, file.display())),
                 }
             }
+            let file = dir.join(out).join(format!("{}.styles.css", c.id));
+            match (&o.styles, std::fs::read_to_string(&file).ok()) {
+                (None, None) => {}
+                (Some(got), Some(want)) if *got == want => {}
+                (got, want) => {
+                    problems.push(format!("{}: styles {got:?}, expected {want:?}", c.id))
+                }
+            }
         }
     }
     let pack_verdict = serde_json::to_value(report.pack).unwrap();

@@ -1,1 +1,2 @@
-.yasb-bar { color: var(--nope); }
+.yasb-bar { color: var(--nope); background: #000 }
+.label { padding: 2px; border: var(--gone) }
