@@ -1125,3 +1125,34 @@ fn other_declarations_in_root_are_dropped_with_a_note() {
         Vec::<String>::new()
     );
 }
+
+/// PR 18 review findings.
+#[test]
+fn review_of_step_7a() {
+    // 1: a block inside a value is part of the value.
+    assert_eq!(
+        run("a{b: {var(--x)}}"),
+        ["L5-013@1:7 name=var(--x) property=b"]
+    );
+    // 2: a part of a `:root` body YASB reads no variable from is noted.
+    assert_eq!(
+        run(":root{--a: red}\na{color:var(--a)}"),
+        [
+            "L5-014@1:7 declaration=--a: red",
+            "L5-013@2:9 name=var(--a) property=color"
+        ]
+    );
+    assert_eq!(
+        run(":root{--a b; --: 1; --c; --d: 1;}"),
+        [
+            "L5-014@1:7 declaration=--a b",
+            "L5-014@1:14 declaration=--: 1",
+            "L5-014@1:21 declaration=--c"
+        ]
+    );
+    // 3: the outer `var(` is the first leftover.
+    assert_eq!(
+        run("a{b:var(--x, var(--y))}"),
+        ["L5-013@1:5 name=var(--x, var(--y)) property=b"]
+    );
+}

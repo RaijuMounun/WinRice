@@ -688,14 +688,19 @@ fn roots(t: &Text) -> Result<(Text, Vec<Def>), Stop> {
 /// L5-014: YASB removes each `:root` block whole, so a declaration in it
 /// that isn't a variable never reaches Qt; WinRice drops it the same way
 /// and says so (spec 004 §7.2). The body is split at `;` as YASB's
-/// `[^;]+` splits it.
+/// `[^;]+` splits it; a part is a variable when YASB's definition regex
+/// reads one at its start (PR 18 review finding 2).
 fn not_variables(t: &Text, found: &mut Found) {
     for (_, body, close) in root_blocks(&t.s) {
         let mut p = body;
         for part in t.s[body..close].split(';') {
             let lead = spaces(part);
             let decl = part.trim_matches(py_space);
-            if !decl.is_empty() && !decl.starts_with("--") && t.from[p + lead] == Origin::Source {
+            let ended = p + part.len() < close;
+            if !decl.is_empty()
+                && !is_definition(&part[lead..], ended)
+                && t.from[p + lead] == Origin::Source
+            {
                 found.push(
                     "L5-014",
                     t.offset(p + lead),
@@ -705,6 +710,21 @@ fn not_variables(t: &Text, found: &mut Found) {
             p += part.len() + 1;
         }
     }
+}
+
+/// Whether YASB's definition regex reads a variable at the start of a part
+/// of a `:root` body (`ended`: a `;` follows it). A name that can't be
+/// judged counts as one: `roots` refuses it.
+fn is_definition(part: &str, ended: bool) -> bool {
+    if !part.starts_with("--") {
+        return false;
+    }
+    let c = if ended {
+        format!("{part};")
+    } else {
+        part.to_owned()
+    };
+    !matches!(definition(&c, 0, &mut Next::default()), Ok(Err(_)))
 }
 
 /// YASB's `:root\s*{([^}]*)}` matches, left to right without overlap: where
@@ -950,8 +970,8 @@ struct Decl {
     value_tokens: usize,
     /// The value's first token, when it is a quoted string (decoded).
     string: Option<String>,
-    /// Each `var(` left in the value: where it starts and its text.
-    vars: Vec<(usize, String)>,
+    /// The first `var(` left in the value.
+    var: Option<Range<usize>>,
 }
 
 /// The token checks on the processed text.
@@ -1105,12 +1125,12 @@ impl Walk<'_, '_> {
                 self.hit("L5-008", r.start, r.end, vec![("property", clip(name))]);
             }
         }
-        if let Some((at, var)) = d.vars.first() {
-            let mut args = vec![("name", clip(var))];
+        if let Some(r) = &d.var {
+            let mut args = vec![("name", clip(&self.text.s[r.clone()]))];
             if let Some((name, _)) = &d.name {
                 args.push(("property", clip(name)));
             }
-            self.hit("L5-013", *at, *at, args);
+            self.hit("L5-013", r.start, r.start, args);
         }
     }
 
@@ -1255,7 +1275,6 @@ impl Walk<'_, '_> {
                 _ => self.hit("L5-006", start, end, problem("shape")),
             }
         } else if lower == "var" {
-            let text = self.text.s[start..end].to_owned();
             if !self.in_value(level) {
                 // Outside a value it can't be removed with a declaration.
                 self.hit(
@@ -1264,15 +1283,20 @@ impl Walk<'_, '_> {
                     end,
                     vec![
                         ("problem", "outside_value".to_owned()),
-                        ("name", clip(&text)),
+                        ("name", clip(&self.text.s[start..end])),
                     ],
                 );
                 return;
             }
             let kept =
                 name == "var" && self.system && matches!(inner, [Token::Ident(n)] if is_color(n));
-            if !kept && let Some(d) = self.decls.last_mut() {
-                d.vars.push((start, text));
+            // An inner `var(` is seen first; the outer one starts earlier
+            // (PR 18 review finding 3).
+            if !kept
+                && let Some(d) = self.decls.last_mut()
+                && d.var.as_ref().is_none_or(|r| start < r.start)
+            {
+                d.var = Some(start..end);
             }
         }
     }
