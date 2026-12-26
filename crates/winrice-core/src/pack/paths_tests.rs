@@ -218,3 +218,17 @@ fn a_placeholder_anywhere_else_is_refused() {
     );
     assert!(found("widgets: 5\n", &[]).hits.is_empty());
 }
+
+/// PR 22 review finding 1: a key is never a checked place, so a
+/// placeholder in one is refused rather than rendered.
+#[test]
+fn a_placeholder_in_a_key_is_refused() {
+    let src = "widgets:\n  w:\n    options:\n      icons:\n        \"${COMPONENT:nope}\": \"a\"\n        \"x${COMPONENT}\": \"b\"\n";
+    assert_eq!(
+        hits(&found(src, &[])),
+        [
+            "L4-026 widgets.w.options.icons.${COMPONENT:nope} not_allowed_here",
+            "L4-026 widgets.w.options.icons.x${COMPONENT} not_allowed_here"
+        ]
+    );
+}

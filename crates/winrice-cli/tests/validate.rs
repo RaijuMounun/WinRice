@@ -46,3 +46,45 @@ fn the_text_output_lists_commands_and_widgets_that_lose_something() {
         "{out}"
     );
 }
+
+/// `--emit` writes each component's rendered outputs (spec 004 §11).
+#[test]
+fn emit_writes_the_rendered_outputs() {
+    let out = std::env::temp_dir().join(format!("winrice-emit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let accept = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../winrice-core/tests/fixtures/packs/accept/accept-css-features");
+    let status = Command::new(env!("CARGO_BIN_EXE_winrice"))
+        .args(["validate", "--json", "--emit"])
+        .arg(&out)
+        .arg(&accept)
+        .output()
+        .expect("runs");
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let read = |n: &str| std::fs::read_to_string(out.join(n)).expect(n);
+    let css = read("bar.styles.css");
+    assert!(
+        css.contains("url(\"C:/WinRice/packs/bar/assets/bg.png\")"),
+        "{css}"
+    );
+    assert!(!css.contains("${"), "{css}");
+    let want = std::fs::read_to_string(accept.join("expected/bar.with.config.yaml"))
+        .expect("expected file");
+    assert_eq!(read("bar.with.config.yaml"), want);
+    assert!(out.join("bar.without.config.yaml").is_file());
+    // A rejected component has nothing to emit.
+    let _ = std::fs::remove_dir_all(&out);
+    let rejected = Command::new(env!("CARGO_BIN_EXE_winrice"))
+        .args(["validate", "--emit"])
+        .arg(&out)
+        .arg(fixture("l5-006-http-url"))
+        .output()
+        .expect("runs");
+    assert!(!rejected.status.success());
+    assert_eq!(std::fs::read_dir(&out).map(Iterator::count).unwrap_or(0), 0);
+    let _ = std::fs::remove_dir_all(&out);
+}

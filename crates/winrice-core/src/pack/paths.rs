@@ -139,7 +139,12 @@ fn walk(
     match &node.value {
         Value::Map(pairs) => {
             for (k, v) in pairs {
-                walk(v, &join(path, k), pack, targets, commands, scripts, found);
+                let p = join(path, k);
+                // A key is never a place a path goes (PR 22 review finding 1).
+                if k.contains(PLACEHOLDER) {
+                    found.hits.push(err("L4-026", v, &p, "not_allowed_here"));
+                }
+                walk(v, &p, pack, targets, commands, scripts, found);
             }
         }
         Value::Seq(items) => {

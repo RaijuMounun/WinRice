@@ -15,6 +15,7 @@ mod manifest;
 mod paths;
 mod policy;
 mod refs;
+mod render;
 mod report;
 mod schema;
 mod tree;
@@ -23,6 +24,7 @@ mod yaml;
 
 pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
+pub use render::{RenderError, render, stand_in};
 pub use report::{
     Command, ComponentReport, Effect, Finding, Kind, Losing, PackVerdict, Report, Risk, Severity,
     Verdict,
