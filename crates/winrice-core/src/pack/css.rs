@@ -1289,11 +1289,13 @@ impl Walk<'_, '_> {
             }
             let kept =
                 name == "var" && self.system && matches!(inner, [Token::Ident(n)] if is_color(n));
-            // An inner `var(` is seen first; the outer one starts earlier
-            // (PR 18 review finding 3).
+            // An inner `var(` is seen first; the outer one encloses it and
+            // takes its place (PR 18 review finding 3).
             if !kept
                 && let Some(d) = self.decls.last_mut()
-                && d.var.as_ref().is_none_or(|r| start < r.start)
+                && d.var
+                    .as_ref()
+                    .is_none_or(|r| (start..end).contains(&r.start))
             {
                 d.var = Some(start..end);
             }
