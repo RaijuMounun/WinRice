@@ -115,7 +115,8 @@ pub struct ComponentReport {
     /// The canonical outputs (spec 004 §7); `None` for a rejected component
     /// or one with no YASB config.
     pub outputs: Option<Outputs>,
-    /// See [`CssProcessed`]; whenever L5 found no error in the file.
+    /// See [`CssProcessed`]; whenever the file's own L5 checks found no
+    /// error, even if the output's self-check then refuses it.
     #[doc(hidden)]
     #[serde(skip)]
     pub css_processed: Option<CssProcessed>,

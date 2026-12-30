@@ -23,6 +23,8 @@ import sys
 import types
 from pathlib import Path
 
+# No bytecode next to the vendored file (PR 25 review finding 1).
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor"))
 import css_processor  # noqa: E402
 

@@ -33,6 +33,7 @@ Reversible details within spec 004 §5.7.1 and §10.4. The user chose to vendor 
 - **Paths:** `isabs` follows Windows' rule on Linux CI, so a rendered `C:/…` folder counts as absolute, as it does for YASB.
 - **A BOM:** YASB keeps a BOM in its text, and the harness drops it before comparing. WinRice reads past a BOM, and its output has none.
 - **Gallery stylesheets** join the same harness in 8c, with the gallery fetch.
+- **PR 25 review fixes:** no Python bytecode is written or committed (`.gitignore`, `sys.dont_write_bytecode`). The new fixture `accept-css-bom-crlf-hex` and floors make sure inputs and outputs include a BOM, CRLF, `#RRGGBBAA`, `-qproperty-`, `@import` and `url(`, so every step the harness patches or expects runs. The `css_processed` doc now says it is set even when the output self-check refuses the file.
 - **First run:** 132 cases, 0 differences. The only first-run difference was the import's leftover blank lines, which is part of the import.
 
 ## 2026-12-30: M2 step 8a, the PyYAML harness

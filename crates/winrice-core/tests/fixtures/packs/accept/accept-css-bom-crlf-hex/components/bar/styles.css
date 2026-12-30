@@ -1,0 +1,4 @@
+﻿:root {
+  --shade: #11223344;
+}
+.yasb-bar { background: var(--shade); color: #aabbccdd; -qproperty-railheight: 4; }

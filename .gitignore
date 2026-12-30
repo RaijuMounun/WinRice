@@ -51,3 +51,7 @@ tools/sandbox/bin/
 
 # cargo-mutants output
 mutants.out*/
+
+# Python bytecode (the differential harnesses)
+__pycache__/
+*.pyc

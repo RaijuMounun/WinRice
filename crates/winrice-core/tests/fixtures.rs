@@ -571,6 +571,29 @@ fn cases_for_the_css_harness() {
         cases.len()
     );
     assert!(removals >= 5, "only {removals} L5-013 removals");
+    // Each step of YASB's the harness patches or expects is exercised
+    // (PR 25 review finding 3).
+    let has = |kind: &str, what: &dyn Fn(&[u8]) -> bool| {
+        cases.iter().any(|(n, files)| {
+            n.starts_with(kind) && files.iter().any(|(f, b)| *f == "styles.css" && what(b))
+        })
+    };
+    let hex_alpha = |b: &[u8]| {
+        b.windows(9)
+            .any(|w| w[0] == b'#' && w[1..].iter().all(u8::is_ascii_hexdigit))
+    };
+    let has_text = |t: &'static str| move |b: &[u8]| b.windows(t.len()).any(|w| w == t.as_bytes());
+    for kind in ["input__", "output__"] {
+        assert!(has(kind, &hex_alpha), "{kind} #RRGGBBAA");
+        assert!(has(kind, &has_text("-qproperty-")), "{kind} -qproperty-");
+        assert!(has(kind, &has_text("@import")), "{kind} @import");
+        assert!(has(kind, &has_text("url(")), "{kind} url(");
+    }
+    assert!(
+        has("input__", &|b: &[u8]| b.starts_with(b"\xEF\xBB\xBF")),
+        "a BOM"
+    );
+    assert!(has("input__", &has_text("\r\n")), "CRLF");
     let Some(out) = std::env::var_os("WINRICE_CSS_OUT") else {
         return;
     };
