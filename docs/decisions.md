@@ -23,6 +23,18 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-30: M2 step 8b, the CSSProcessor harness
+
+Reversible details within spec 004 §5.7.1 and §10.4. The user chose to vendor the YASB file.
+- **Vendored:** YASB's `src/core/utils/css_processor.py`, copied unchanged from tag `v2.0.9` (commit `b3202da`, git blob `13dc7f1`), is in `crates/winrice-core/tests/differential/vendor/`. YASB's MIT licence and a note sit beside it. It only runs in CI. A YASB upgrade replaces the file from the new tag, and the diff shows what changed.
+- **Stronger than the guard §5.7.1 asked for:** for every fixture and generated `styles.css` L5 found no error in, YASB's preprocessing up to the `var()` substitution must give **exactly** WinRice's processed text (the text before the L5-013 removals). YASB's three rewrites are left out: `#RRGGBBAA`, `-qproperty-` and `url()`. With the texts equal, every L5-013 removal still holds a `var(` in YASB's text, which the harness also checks, so no declaration YASB resolved is removed.
+- **Guarantee 3 for CSS:** YASB's full `process()` on each rendered output must equal that output with only three changes: the import replaced by what the colours file leaves (the blank lines its comments and `:root` block were on), the hex-alpha rewrite, and the `-qproperty-` rewrite.
+- **The colours file:** the harness writes WinRice's stand-in `yasb_colors.css` (each colour standing for itself) beside each case.
+- **Paths:** `isabs` follows Windows' rule on Linux CI, so a rendered `C:/…` folder counts as absolute, as it does for YASB.
+- **A BOM:** YASB keeps a BOM in its text, and the harness drops it before comparing. WinRice reads past a BOM, and its output has none.
+- **Gallery stylesheets** join the same harness in 8c, with the gallery fetch.
+- **First run:** 132 cases, 0 differences. The only first-run difference was the import's leftover blank lines, which is part of the import.
+
 ## 2026-12-30: M2 step 8a, the PyYAML harness
 
 Reversible details within spec 004 §8 and §10.4.

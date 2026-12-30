@@ -496,3 +496,105 @@ fn pairs_for_the_pyyaml_harness() {
         .unwrap();
     }
 }
+
+/// A case folder's files, by name.
+type Files = Vec<(&'static str, Vec<u8>)>;
+
+/// Writes the cases of the `CSSProcessor` harness
+/// (`tests/differential/css_harness.py`, spec 004 §5.7.1 and guarantee 3
+/// of §7.3) when `WINRICE_CSS_OUT` names a folder, one folder per case:
+/// - `input__…`: a fixture or generated `styles.css` L5 found no error in,
+///   as written, with `yasb_colors.css` beside it, and `processed.txt` /
+///   `removed.json`, WinRice's reading of it and its L5-013 removals;
+/// - `output__…`: a component's rendered `styles.css`, what YASB loads,
+///   with the same `yasb_colors.css`.
+#[test]
+fn cases_for_the_css_harness() {
+    let ctx = Context::current();
+    let trees = fixtures()
+        .into_iter()
+        .map(|d| {
+            let name = d
+                .strip_prefix(fixtures_root())
+                .unwrap()
+                .display()
+                .to_string();
+            (name.replace(['\\', '/'], "__"), read_tree(&d))
+        })
+        .chain(
+            generated::all()
+                .into_iter()
+                .map(|g| (format!("generated__{}", g.name), g.tree)),
+        );
+    let folder = |id: &str| Some(pack::stand_in(id));
+    let mut cases: Vec<(String, Files)> = Vec::new();
+    let mut removals = 0;
+    for (name, tree) in trees {
+        let report = pack::validate(&tree, &ctx);
+        let manifest = tree.file("winrice.json").map(|e| e.bytes.clone());
+        for c in report.components {
+            if let Some(p) = &c.css_processed {
+                let path = component_path(manifest.as_deref(), &c.id);
+                let input = tree
+                    .file(&format!("{path}/styles.css"))
+                    .expect("styles.css")
+                    .bytes
+                    .clone();
+                removals += p.removed.len();
+                let removed = serde_json::to_vec(&p.removed).unwrap();
+                let files = vec![
+                    ("styles.css", input),
+                    ("processed.txt", p.text.clone().into_bytes()),
+                    ("removed.json", removed),
+                ];
+                cases.push((format!("input__{name}__{}", c.id), files));
+            }
+            if let Some(o) = c.outputs.as_ref().filter(|o| o.styles.is_some()) {
+                let shown = pack::render(o, &c.id, &folder)
+                    .expect("renders")
+                    .styles
+                    .unwrap();
+                cases.push((
+                    format!("output__{name}__{}", c.id),
+                    vec![("styles.css", shown.into_bytes())],
+                ));
+            }
+        }
+    }
+    let inputs = cases
+        .iter()
+        .filter(|(n, _)| n.starts_with("input__"))
+        .count();
+    assert!(
+        inputs >= 40 && cases.len() - inputs >= 10,
+        "{inputs} inputs, {} cases",
+        cases.len()
+    );
+    assert!(removals >= 5, "only {removals} L5-013 removals");
+    let Some(out) = std::env::var_os("WINRICE_CSS_OUT") else {
+        return;
+    };
+    let colors = pack::yasb_colors_css();
+    for (name, files) in cases {
+        let dir = PathBuf::from(&out).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("yasb_colors.css"), &colors).unwrap();
+        for (file, bytes) in files {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
+    }
+}
+
+/// A component's folder, from the manifest.
+fn component_path(manifest: Option<&[u8]>, id: &str) -> String {
+    let bytes = manifest.expect("manifest");
+    let m: Value =
+        serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).unwrap();
+    let c = m["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    c["path"].as_str().unwrap().to_owned()
+}

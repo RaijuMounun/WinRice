@@ -1396,3 +1396,25 @@ fn token_streams_keep_only_whitespace_that_says_something() {
         css_tokens("url(\"a\")")[0]
     );
 }
+
+/// What the `CSSProcessor` harness compares: the text before the L5-013
+/// removals and the removed ranges in it (spec 004 §5.7.1).
+#[test]
+fn the_processed_text_and_its_removals() {
+    let css = "/* c */:root { --a: #111; }\na{color:var(--a);b:var(--z)}\nc{d:var(--y)}\n";
+    let got = with(|p| check(css.as_bytes(), false, p).processed);
+    let text = "\na{color:#111;b:var(--z)}\nc{d:var(--y)}\n";
+    let at = |s: &str| text.find(s).expect("in the text");
+    assert_eq!(
+        got,
+        Some(super::super::report::CssProcessed {
+            text: text.to_owned(),
+            removed: vec![
+                (at("b:var(--z)"), at("b:var(--z)") + 10),
+                (at("d:var(--y)"), at("d:var(--y)") + 10),
+            ],
+        })
+    );
+    // An error leaves nothing to compare.
+    assert_eq!(with(|p| check(b"a{b:url(x y)}", false, p).processed), None);
+}
