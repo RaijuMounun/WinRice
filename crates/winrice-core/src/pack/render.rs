@@ -64,6 +64,9 @@ pub fn render(
     Ok(Outputs {
         config_with: yaml(&outputs.config_with)?,
         config_without: yaml(&outputs.config_without)?,
+        // The models keep their placeholders: they are the templates'.
+        model_with: outputs.model_with.clone(),
+        model_without: outputs.model_without.clone(),
         styles: outputs
             .styles
             .as_deref()

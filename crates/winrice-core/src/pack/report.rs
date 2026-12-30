@@ -123,6 +123,15 @@ pub struct ComponentReport {
 pub struct Outputs {
     /// `config.yaml` with commands.
     pub config_with: String,
+    /// The tree `config_with` was written from, as JSON: what PyYAML must
+    /// read it as (guarantee 3, spec 004 §7.3). For the harness only.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub model_with: serde_json::Value,
+    /// The same for `config_without`.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub model_without: serde_json::Value,
     /// `config.yaml` without commands (identical when there are none).
     pub config_without: String,
     /// `styles.css`, the same for both variants (spec 004 §7.2); `None`

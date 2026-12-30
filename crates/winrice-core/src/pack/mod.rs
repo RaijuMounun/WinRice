@@ -223,6 +223,34 @@ pub fn reread_config(text: &str) -> Result<String, Vec<&'static str>> {
         .map_or(String::new(), |(_, body)| body.to_owned()))
 }
 
+/// WinRice's reading of a YAML text, as JSON, for the PyYAML harness
+/// (spec 004 §10.4, guarantee 3 of §7.3): equal to what PyYAML 6.0.3
+/// `safe_load` gives when the two parsers agree.
+///
+/// # Errors
+/// The L2 rule ids that refused the text.
+#[doc(hidden)]
+pub fn yaml_as_json(bytes: &[u8]) -> Result<serde_json::Value, Vec<&'static str>> {
+    let tree = yaml::read(bytes).map_err(|p| p.iter().map(|p| p.rule).collect::<Vec<_>>())?;
+    Ok(json_of(&tree))
+}
+
+fn json_of(n: &yaml::Node) -> serde_json::Value {
+    use serde_json::Value as J;
+    match &n.value {
+        yaml::Value::Null => J::Null,
+        yaml::Value::Bool(b) => J::Bool(*b),
+        yaml::Value::Int(i) => J::from(*i),
+        // L2-014 refuses infinities and NaN, the floats JSON can't hold.
+        yaml::Value::Float(f) => J::from(*f),
+        yaml::Value::Str(s) => J::String(s.clone()),
+        yaml::Value::Seq(items) => J::Array(items.iter().map(json_of).collect()),
+        yaml::Value::Map(pairs) => {
+            J::Object(pairs.iter().map(|(k, v)| (k.clone(), json_of(v))).collect())
+        }
+    }
+}
+
 /// The canonical `config.yaml` of both variants (spec 004 §7.1). L4-002
 /// has set `update_check: false` on the tree. Each output goes through
 /// WinRice's own size limit and YAML front door again (guarantee 1, §7.3):
@@ -261,6 +289,8 @@ fn outputs(
     report::Outputs {
         config_with: write(with, "with"),
         config_without: write(without, "without"),
+        model_with: json_of(with),
+        model_without: json_of(without),
         styles: None,
     }
 }
@@ -538,6 +568,21 @@ mod tests {
                 .all(|f| f.component.as_deref() == Some("bar")
                     && f.file.as_deref() == Some("config.yaml"))
         );
+    }
+
+    /// The JSON the PyYAML harness compares keeps every type apart.
+    #[test]
+    fn yaml_reads_as_typed_json() {
+        let got = yaml_as_json(b"n: ~\nb: yes\ni: 010\nf: 1.5\ns: \"x\"\nl: [1, {k: v}]\nm: {}\n");
+        assert_eq!(
+            got,
+            Ok(serde_json::json!({
+                "n": null, "b": true, "i": 8, "f": 1.5, "s": "x",
+                "l": [1, {"k": "v"}], "m": {}
+            }))
+        );
+        assert!(got.is_ok_and(|j| j["f"].is_f64() && j["i"].is_i64()));
+        assert_eq!(yaml_as_json(b"a: 1\na: 2\n"), Err(vec!["L2-009"]));
     }
 
     /// PR 20 review findings 2 and 4: an output WinRice's own front door

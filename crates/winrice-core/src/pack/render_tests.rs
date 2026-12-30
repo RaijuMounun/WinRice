@@ -5,6 +5,7 @@ fn outputs(yaml: &str, css: Option<&str>) -> Outputs {
         config_with: yaml.to_owned(),
         config_without: format!("{yaml}#"),
         styles: css.map(str::to_owned),
+        ..Outputs::default()
     }
 }
 
