@@ -46,6 +46,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy -p winrice-core --all-targets --locked -- -D warnings
       - run: cargo test -p winrice-core --locked
+      # The PyYAML harness (spec 004 §10.4): WinRice's reading of every
+      # YAML text in the catalogue against PyYAML 6.0.3, pinned by hash.
+      - run: cargo test -p winrice-core --locked --test fixtures pairs_for_the_pyyaml_harness
+        env:
+          WINRICE_PYYAML_OUT: ${{ runner.temp }}/pyyaml
+      - run: |
+          python3 -m venv "${{ runner.temp }}/venv"
+          "${{ runner.temp }}/venv/bin/pip" install --require-hashes --no-deps -r crates/winrice-core/tests/differential/requirements.txt
+          "${{ runner.temp }}/venv/bin/python" crates/winrice-core/tests/differential/pyyaml_harness.py "${{ runner.temp }}/pyyaml"
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").
   # A surviving mutant (exit 2) or a timeout (exit 3) fails the job: add a

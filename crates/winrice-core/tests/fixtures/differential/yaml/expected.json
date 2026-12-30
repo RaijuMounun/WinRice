@@ -1,0 +1,13 @@
+{
+ "bools.yaml": "same",
+ "numbers.yaml": "same",
+ "surrogate-pair.yaml": "same",
+ "flow-list-at-key-indent.yaml": "same",
+ "bom-crlf-directive.yaml": "same",
+ "unicode-line-breaks.yaml": "L2-002",
+ "env-forms.yaml": "L2-013",
+ "env-key.yaml": "L2-013",
+ "tab-indent.yaml": "L2-002",
+ "timestamp.yaml": "L2-014",
+ "duplicate-key.yaml": "L2-009"
+}

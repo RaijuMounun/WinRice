@@ -346,3 +346,102 @@ fn every_rule_has_a_fixture() {
         .collect();
     assert!(missing.is_empty(), "rules without a fixture: {missing:?}");
 }
+
+fn differential_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/differential")
+}
+
+/// The YAML parser differentials of spec 004 §8: a `same` case reads with
+/// no problem (the PyYAML harness then compares it); any other names the
+/// L2 rule that refuses it.
+#[test]
+fn yaml_differentials_get_their_expected_result() {
+    let dir = differential_root().join("yaml");
+    let expected: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    let mut failures = Vec::new();
+    for (case, want) in &expected {
+        let got = pack::yaml_as_json(&std::fs::read(dir.join(case)).unwrap());
+        let ok = match (&got, want.as_str()) {
+            (Ok(_), "same") => true,
+            (Err(rules), rule) => rules.contains(&rule),
+            _ => false,
+        };
+        if !ok {
+            failures.push(format!("{case}: {got:?}, expected {want}"));
+        }
+    }
+    let on_disk = std::fs::read_dir(&dir).unwrap().count() - 1;
+    assert_eq!(on_disk, expected.len(), "every case is listed");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every YAML text WinRice reads or writes in the catalogue: the fixtures'
+/// `config.yaml` files L2 accepts, their outputs, and the `same` YAML
+/// differentials, each with WinRice's reading as JSON.
+fn yaml_pairs() -> Vec<(String, Vec<u8>, Value)> {
+    let ctx = Context::current();
+    let mut pairs = Vec::new();
+    for dir in fixtures() {
+        let name = dir
+            .strip_prefix(fixtures_root())
+            .unwrap()
+            .display()
+            .to_string()
+            .replace(['\\', '/'], "__");
+        let tree = read_tree(&dir);
+        for e in &tree.entries {
+            if e.kind == EntryKind::File
+                && e.path.ends_with("config.yaml")
+                && let Ok(json) = pack::yaml_as_json(&e.bytes)
+            {
+                let file = e.path.replace('/', "__");
+                pairs.push((format!("{name}__{file}"), e.bytes.clone(), json));
+            }
+        }
+        for c in pack::validate(&tree, &ctx).components {
+            let Some(o) = c.outputs else { continue };
+            for (variant, text) in [("with", o.config_with), ("without", o.config_without)] {
+                let json = pack::yaml_as_json(text.as_bytes()).expect("outputs read back");
+                pairs.push((
+                    format!("{name}__{}.{variant}.out", c.id),
+                    text.into_bytes(),
+                    json,
+                ));
+            }
+        }
+    }
+    let dir = differential_root().join("yaml");
+    let expected: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+    for (case, want) in expected {
+        if want == "same" {
+            let bytes = std::fs::read(dir.join(&case)).unwrap();
+            let json = pack::yaml_as_json(&bytes).expect("same case");
+            pairs.push((format!("differential__{case}"), bytes, json));
+        }
+    }
+    pairs
+}
+
+/// Writes `<name>.yaml` / `<name>.json` pairs for the PyYAML harness
+/// (`tests/differential/pyyaml_harness.py`, spec 004 §10.4) when
+/// `WINRICE_PYYAML_OUT` names a folder; CI then runs the harness on it.
+#[test]
+fn pairs_for_the_pyyaml_harness() {
+    let pairs = yaml_pairs();
+    assert!(pairs.len() >= 200, "only {} pairs", pairs.len());
+    let Some(out) = std::env::var_os("WINRICE_PYYAML_OUT") else {
+        return;
+    };
+    let out = PathBuf::from(out);
+    std::fs::create_dir_all(&out).unwrap();
+    for (name, bytes, json) in pairs {
+        std::fs::write(out.join(format!("{name}.yaml")), bytes).unwrap();
+        std::fs::write(
+            out.join(format!("{name}.json")),
+            serde_json::to_vec(&json).unwrap(),
+        )
+        .unwrap();
+    }
+}
