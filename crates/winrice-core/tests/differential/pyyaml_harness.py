@@ -45,11 +45,25 @@ def differences(a, b, at="$"):
     return [] if a == b else [f"{at}: PyYAML {a!r}, WinRice {b!r}"]
 
 
+def joined(value):
+    """PyYAML keeps a `\\udXXX\\udXXX` escape pair as two surrogate code
+    points; YASB hands strings to Qt, whose UTF-16 joins them into one
+    character, which is how WinRice reads (and writes) them."""
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16")
+    if isinstance(value, list):
+        return [joined(v) for v in value]
+    if isinstance(value, dict):
+        return {joined(k): joined(v) for k, v in value.items()}
+    return value
+
+
 def self_test():
     """The comparison sees the differences Python's `==` hides."""
     assert differences(True, 1) and differences(1, 1.0) and differences(0, False)
     assert differences({1: "a"}, {"1": "a"}) and differences(["a"], ["a", "b"])
     assert not differences({"a": [1, 2.5, None, "x"]}, {"a": [1, 2.5, None, "x"]})
+    assert joined({"\udb81\udf17": ["\udb81\udf17"]}) == {"\U000f0717": ["\U000f0717"]}
 
 
 def main(folder):
@@ -67,7 +81,7 @@ def main(folder):
             loaded = yaml.safe_load(stream)
         with open(path.with_suffix(".json"), encoding="utf-8") as f:
             winrice = json.load(f)
-        diff = differences(loaded, winrice)
+        diff = differences(joined(loaded), winrice)
         if diff:
             failed += 1
             print(f"{path.name}:")

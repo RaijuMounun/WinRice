@@ -23,6 +23,20 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-30: M2 step 8a, the PyYAML harness
+
+Reversible details within spec 004 §8 and §10.4.
+- **Step 8 has three PRs:** 8a the PyYAML harness and the YAML differentials; 8b YASB's `CSSProcessor`, vendored from the 2.0.9 tag with its MIT notice (the user's choice), and the L5-013 guard; 8c the gallery regression set, which CI fetches at `amnweb/yasb-themes@408a668` (the user's choice).
+- **How the harness works:**
+  - A cargo test writes a `.yaml` and `.json` pair for every YAML text in the catalogue: fixture inputs L2 accepts, every output, and the `same` differentials.
+  - A Python script loads each `.yaml` as YASB does (`open(path, encoding="utf-8")`, then `yaml.safe_load`) and compares it with the `.json`, with strict types.
+  - It runs in `core-linux` with PyYAML 6.0.3, installed with `--require-hashes`.
+- **The differentials** are raw YAML files with `expected.json` (`same` or a rule id), under `tests/fixtures/differential/yaml/`.
+- **What the first run found:**
+  - All outputs match.
+  - PyYAML keeps an escaped surrogate pair as two code points, while WinRice reads one character. The harness joins pairs before it compares, as Qt's UTF-16 does. This is safe because YASB reads WinRice's output, where the character is one `\U` escape. The spec 004 §8 row is amended.
+  - U+2028 and U+0085 in a plain scalar are refused (L2-002), which §8 allowed, so the row now says so.
+
 ## 2026-12-26: M2 step 7e, rendering and `--emit`
 
 Reversible details within spec 004 §7.4 and §11; listed in the PR for the user to check.

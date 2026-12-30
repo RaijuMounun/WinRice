@@ -568,6 +568,21 @@ mod tests {
         );
     }
 
+    /// The JSON the PyYAML harness compares keeps every type apart.
+    #[test]
+    fn yaml_reads_as_typed_json() {
+        let got = yaml_as_json(b"n: ~\nb: yes\ni: 010\nf: 1.5\ns: \"x\"\nl: [1, {k: v}]\nm: {}\n");
+        assert_eq!(
+            got,
+            Ok(serde_json::json!({
+                "n": null, "b": true, "i": 8, "f": 1.5, "s": "x",
+                "l": [1, {"k": "v"}], "m": {}
+            }))
+        );
+        assert!(got.is_ok_and(|j| j["f"].is_f64() && j["i"].is_i64()));
+        assert_eq!(yaml_as_json(b"a: 1\na: 2\n"), Err(vec!["L2-009"]));
+    }
+
     /// PR 20 review findings 2 and 4: an output WinRice's own front door
     /// would refuse rejects the component.
     #[test]

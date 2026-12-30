@@ -1,6 +1,6 @@
 # Spec 004: Validator rules and fixtures (milestone M2)
 
-Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user. Amended 2026-12-23 (section 5.6, L4-010 and L4-012: verb list per type from source, fixed-code verbs allowed, argument shapes), decided by the user. Amended 2026-12-25 (sections 5.7 and 5.7.1, L5 loosened after the gallery run: L5-008, L5-009, new L5-013, findings cap), approved by the user. Amended 2026-12-25 (section 5.7, L5-011 also covers an import or `:root` block formed in the output), approved by the user. Amended 2026-12-25 (section 5.6, L4-023 values without a secret, L4-032 on titles, icons and tooltips and the exact span rule), decided by the user. Amended 2026-12-26 (sections 5.7 and 7.2: a `:root` block is dropped whole, as YASB drops it; new L5-014), decided by the user. Amended 2026-12-26 (step 7d: L5-006 refuses parentheses, quotes and whitespace; L5-011 `problem=output`), reversible details within sections 7.2 and 7.3.
+Status: approved by the user on 2026-12-15. Amended 2026-12-18 (section 5.4, DP-002), approved by the user. Amended 2026-12-23 (section 5.5, own schema checker, L3-006, L3-007), approved by the user. Amended 2026-12-23 (section 5.6, L4-010 and L4-012: verb list per type from source, fixed-code verbs allowed, argument shapes), decided by the user. Amended 2026-12-25 (sections 5.7 and 5.7.1, L5 loosened after the gallery run: L5-008, L5-009, new L5-013, findings cap), approved by the user. Amended 2026-12-25 (section 5.7, L5-011 also covers an import or `:root` block formed in the output), approved by the user. Amended 2026-12-25 (section 5.6, L4-023 values without a secret, L4-032 on titles, icons and tooltips and the exact span rule), decided by the user. Amended 2026-12-26 (sections 5.7 and 7.2: a `:root` block is dropped whole, as YASB drops it; new L5-014), decided by the user. Amended 2026-12-26 (step 7d: L5-006 refuses parentheses, quotes and whitespace; L5-011 `problem=output`), reversible details within sections 7.2 and 7.3. Amended 2026-12-30 (section 8: the surrogate-pair and line-break rows, from the PyYAML harness's first run).
 Inputs: spec 001 (§3 layout, §4 manifest, §6 validator, §7 consent, §11 acceptance), spec 002 (F3, F4), spec 003 (§11 CLI conventions, §13), ADR 0005 §4, ADR 0006, ADR 0007 §2, ADR 0009 (levels 4 and 6), ADR 0010 §2–3, `docs/research/2026-12-02-yasb-config-reference.md` (cited as "research §N"), `docs/research/2026-12-04-m0-spikes.md` §5 (cited as "spike 5"), `docs/milestones.md` M2.
 
 Where this spec makes a choice the sources don't make, the user approved it on 2026-12-15; the bigger ones are listed in section 15.
@@ -323,12 +323,12 @@ YAML (ADR 0009 level 4, spec 001 §11, spike 5):
 | `enabled: on`, `yes`, `NO` (plain) vs `"on"` (quoted) | same: bool vs string (L2-014) |
 | `010` (octal 8), `0x1F`, `1:30` (sexagesimal 90), `1e5` (string), `1.0e+5` (float) | same (L2-014) |
 | a timestamp-looking plain scalar `2026-12-14` | reject (L2-014) |
-| surrogate pair `"\udb81\udf17"`; lone `"\udb81"` | same (one character); reject (L2-012) |
+| surrogate pair `"\udb81\udf17"`; lone `"\udb81"` | WinRice reads one character; PyYAML 6.0.3 keeps two surrogate code points, which Qt's UTF-16 joins into the same character, and the output writes it as one `\U` escape, which PyYAML reads as one (the harness compares with pairs joined; amended 2026-12-30); reject (L2-012) |
 | flow list closed at its key's indentation (gallery) | same: accepted |
 | duplicate key | reject (L2-009; PyYAML keeps the last) |
 | tab in block indentation | reject (L2-002; PyYAML also refuses) |
 | BOM, CRLF, `%YAML 1.1` | same: accepted |
-| U+2028 / U+0085 inside a plain scalar (YAML 1.1 line breaks) | same as PyYAML, or reject if `libyaml-safer` differs (decided by the fixture's harness result) |
+| U+2028 / U+0085 inside a plain scalar (YAML 1.1 line breaks) | reject (L2-002; decided 2026-12-30 by the fixture) |
 | callback `"\"exec\" cmd"` (quoted verb), leading spaces, a tab instead of a space | same tokenization as YASB: exec, exec, unknown verb |
 | `!!python/object/apply:os.system` | reject (L2-007) |
 
