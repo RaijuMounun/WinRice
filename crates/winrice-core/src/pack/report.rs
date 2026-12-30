@@ -115,6 +115,22 @@ pub struct ComponentReport {
     /// The canonical outputs (spec 004 §7); `None` for a rejected component
     /// or one with no YASB config.
     pub outputs: Option<Outputs>,
+    /// See [`CssProcessed`]; whenever the file's own L5 checks found no
+    /// error, even if the output's self-check then refuses it.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub css_processed: Option<CssProcessed>,
+}
+
+/// The text WinRice reads a `styles.css` as, before the L5-013 removals,
+/// and the removed byte ranges in it: what YASB 2.0.9's `CSSProcessor`
+/// must give for the same file (with `#RRGGBBAA`, `-qproperty-` and
+/// `url()` left as written), and where it must still leave a `var(`
+/// (spec 004 §5.7.1). For the harness only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CssProcessed {
+    pub text: String,
+    pub removed: Vec<(usize, usize)>,
 }
 
 /// WinRice's canonical files for one component, as templates whose
@@ -258,6 +274,8 @@ pub struct Builder {
     pub outputs: BTreeMap<String, Outputs>,
     /// Canonical `styles.css` per component id.
     pub styles: BTreeMap<String, String>,
+    /// See [`CssProcessed`], per component id.
+    pub processed: BTreeMap<String, CssProcessed>,
     /// Components rejected by an error that isn't listed (past a layer's
     /// cap, spec 004 §5.7).
     pub rejected: BTreeSet<String>,
@@ -309,6 +327,7 @@ impl Builder {
                         commands: cmds.list,
                         commands_digest: cmds.digest,
                         widgets_losing: cmds.losing,
+                        css_processed: self.processed.remove(&c.id),
                         outputs: if verdict == Verdict::Rejected {
                             None
                         } else {

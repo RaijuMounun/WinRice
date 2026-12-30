@@ -55,6 +55,12 @@ jobs:
           python3 -m venv "${{ runner.temp }}/venv"
           "${{ runner.temp }}/venv/bin/pip" install --require-hashes --only-binary=:all: --no-deps -r crates/winrice-core/tests/differential/requirements.txt
           "${{ runner.temp }}/venv/bin/python" crates/winrice-core/tests/differential/pyyaml_harness.py "${{ runner.temp }}/pyyaml"
+      # The CSSProcessor harness (spec 004 §5.7.1, guarantee 3): YASB 2.0.9's
+      # own CSS preprocessing, vendored, against WinRice's reading and outputs.
+      - run: cargo test -p winrice-core --locked --test fixtures cases_for_the_css_harness
+        env:
+          WINRICE_CSS_OUT: ${{ runner.temp }}/css
+      - run: python3 -I crates/winrice-core/tests/differential/css_harness.py "${{ runner.temp }}/css"
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").
   # A surviving mutant (exit 2) or a timeout (exit 3) fails the job: add a
