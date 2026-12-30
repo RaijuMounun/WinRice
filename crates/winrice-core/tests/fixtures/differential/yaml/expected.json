@@ -1,13 +1,19 @@
 {
- "bools.yaml": "same",
- "numbers.yaml": "same",
- "surrogate-pair.yaml": "same",
- "flow-list-at-key-indent.yaml": "same",
  "bom-crlf-directive.yaml": "same",
- "unicode-line-breaks.yaml": "L2-002",
+ "bools.yaml": "same",
+ "duplicate-key.yaml": "L2-009",
+ "env-escaped.yaml": "L2-013",
  "env-forms.yaml": "L2-013",
  "env-key.yaml": "L2-013",
+ "flow-list-at-key-indent.yaml": "same",
+ "line-break-unindented.yaml": "L2-002",
+ "line-separator-in-plain.yaml": "same",
+ "lone-surrogate.yaml": "L2-012",
+ "merge-key-exec.yaml": "L2-006",
+ "next-line-in-plain.yaml": "same",
+ "numbers.yaml": "same",
+ "python-tag.yaml": "L2-007",
+ "surrogate-pair.yaml": "same",
  "tab-indent.yaml": "L2-002",
- "timestamp.yaml": "L2-014",
- "duplicate-key.yaml": "L2-009"
+ "timestamp.yaml": "L2-014"
 }

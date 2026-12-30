@@ -40,8 +40,10 @@ def differences(a, b, at="$"):
         for i, (x, y) in enumerate(zip(a, b)):
             out.extend(differences(x, y, f"{at}[{i}]"))
         return out
-    if isinstance(a, float) and math.isnan(a) and math.isnan(b):
-        return []
+    if isinstance(a, float):
+        # `-0.0 == 0.0` in Python; the sign is part of the value.
+        same = (math.isnan(a) and math.isnan(b)) or (a == b and math.copysign(1, a) == math.copysign(1, b))
+        return [] if same else [f"{at}: PyYAML {a!r}, WinRice {b!r}"]
     return [] if a == b else [f"{at}: PyYAML {a!r}, WinRice {b!r}"]
 
 
@@ -63,6 +65,7 @@ def self_test():
     assert differences(True, 1) and differences(1, 1.0) and differences(0, False)
     assert differences({1: "a"}, {"1": "a"}) and differences(["a"], ["a", "b"])
     assert not differences({"a": [1, 2.5, None, "x"]}, {"a": [1, 2.5, None, "x"]})
+    assert differences(-0.0, 0.0) and not differences(-0.0, -0.0)
     assert joined({"\udb81\udf17": ["\udb81\udf17"]}) == {"\U000f0717": ["\U000f0717"]}
 
 
@@ -72,6 +75,10 @@ def main(folder):
         print(f"PyYAML {yaml.__version__}, the harness pins {WANT_VERSION}")
         return 1
     pairs = sorted(Path(folder).glob("*.yaml"))
+    kinds = {p.name.split("__")[0] for p in pairs}
+    if kinds != {"in", "out", "rendered"}:
+        print(f"pair kinds {sorted(kinds)}, expected in, out and rendered")
+        return 2
     if not pairs:
         print(f"no pairs in {folder}")
         return 2
@@ -81,7 +88,11 @@ def main(folder):
             loaded = yaml.safe_load(stream)
         with open(path.with_suffix(".json"), encoding="utf-8") as f:
             winrice = json.load(f)
-        diff = differences(joined(loaded), winrice)
+        # Only a pack's own text may hold an escaped surrogate pair; an
+        # output must write the character itself (PR 24 review finding 3).
+        if path.name.startswith("in__"):
+            loaded = joined(loaded)
+        diff = differences(loaded, winrice)
         if diff:
             failed += 1
             print(f"{path.name}:")

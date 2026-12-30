@@ -53,7 +53,7 @@ jobs:
           WINRICE_PYYAML_OUT: ${{ runner.temp }}/pyyaml
       - run: |
           python3 -m venv "${{ runner.temp }}/venv"
-          "${{ runner.temp }}/venv/bin/pip" install --require-hashes --no-deps -r crates/winrice-core/tests/differential/requirements.txt
+          "${{ runner.temp }}/venv/bin/pip" install --require-hashes --only-binary=:all: --no-deps -r crates/winrice-core/tests/differential/requirements.txt
           "${{ runner.temp }}/venv/bin/python" crates/winrice-core/tests/differential/pyyaml_harness.py "${{ runner.temp }}/pyyaml"
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").

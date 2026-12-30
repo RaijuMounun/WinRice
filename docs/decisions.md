@@ -35,7 +35,8 @@ Reversible details within spec 004 §8 and §10.4.
 - **What the first run found:**
   - All outputs match.
   - PyYAML keeps an escaped surrogate pair as two code points, while WinRice reads one character. The harness joins pairs before it compares, as Qt's UTF-16 does. This is safe because YASB reads WinRice's output, where the character is one `\U` escape. The spec 004 §8 row is amended.
-  - U+2028 and U+0085 in a plain scalar are refused (L2-002), which §8 allowed, so the row now says so.
+  - U+2028 and U+0085 inside a plain scalar with an indented continuation are read, and the harness compares them with PyYAML; unindented, the text is a syntax error (L2-002).
+- **PR 24 review fixes:** the output pairs carry the model they were written from (not a re-read), rendered outputs and generated packs are paired too, surrogate joining applies only to pack input, floats compare their sign, the differentials must hit exactly their rule, every `same` case must be paired, and pip installs wheels only (no unhashed source build).
 
 ## 2026-12-26: M2 step 7e, rendering and `--emit`
 

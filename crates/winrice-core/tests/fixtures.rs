@@ -364,7 +364,8 @@ fn yaml_differentials_get_their_expected_result() {
         let got = pack::yaml_as_json(&std::fs::read(dir.join(case)).unwrap());
         let ok = match (&got, want.as_str()) {
             (Ok(_), "same") => true,
-            (Err(rules), rule) => rules.contains(&rule),
+            // Exactly that rule (PR 24 review finding 8).
+            (Err(rules), rule) => rules.as_slice() == [rule],
             _ => false,
         };
         if !ok {
@@ -376,52 +377,97 @@ fn yaml_differentials_get_their_expected_result() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Every YAML text WinRice reads or writes in the catalogue: the fixtures'
-/// `config.yaml` files L2 accepts, their outputs, and the `same` YAML
-/// differentials, each with WinRice's reading as JSON.
+/// Every YAML text WinRice reads or writes in the catalogue, each with
+/// what PyYAML must read it as, named by kind:
+/// - `in__`: a fixture `config.yaml` L2 accepts, or a `same` YAML
+///   differential, with WinRice's reading of it;
+/// - `out__`: an output, with the model it was written from (PR 24
+///   review finding 4);
+/// - `rendered__`: an output rendered with the stand-in root, what YASB
+///   loads, with WinRice's reading of it (PR 24 review finding 2).
 fn yaml_pairs() -> Vec<(String, Vec<u8>, Value)> {
     let ctx = Context::current();
+    let trees = fixtures()
+        .into_iter()
+        .map(|d| {
+            let name = d
+                .strip_prefix(fixtures_root())
+                .unwrap()
+                .display()
+                .to_string();
+            (name.replace(['\\', '/'], "__"), read_tree(&d))
+        })
+        .chain(
+            generated::all()
+                .into_iter()
+                .map(|g| (format!("generated__{}", g.name), g.tree)),
+        );
+    let folder = |id: &str| Some(pack::stand_in(id));
     let mut pairs = Vec::new();
-    for dir in fixtures() {
-        let name = dir
-            .strip_prefix(fixtures_root())
-            .unwrap()
-            .display()
-            .to_string()
-            .replace(['\\', '/'], "__");
-        let tree = read_tree(&dir);
+    for (name, tree) in trees {
         for e in &tree.entries {
             if e.kind == EntryKind::File
                 && e.path.ends_with("config.yaml")
                 && let Ok(json) = pack::yaml_as_json(&e.bytes)
             {
                 let file = e.path.replace('/', "__");
-                pairs.push((format!("{name}__{file}"), e.bytes.clone(), json));
+                pairs.push((format!("in__{name}__{file}"), e.bytes.clone(), json));
             }
         }
         for c in pack::validate(&tree, &ctx).components {
             let Some(o) = c.outputs else { continue };
-            for (variant, text) in [("with", o.config_with), ("without", o.config_without)] {
-                let json = pack::yaml_as_json(text.as_bytes()).expect("outputs read back");
+            let rendered = pack::render(&o, &c.id, &folder).expect("renders");
+            let variants = [
+                ("with", &o.config_with, &o.model_with, &rendered.config_with),
+                (
+                    "without",
+                    &o.config_without,
+                    &o.model_without,
+                    &rendered.config_without,
+                ),
+            ];
+            for (variant, text, model, shown) in variants {
+                // Guarantee 1 in model terms: the output reads back as the
+                // tree it was written from.
+                assert_eq!(
+                    pack::yaml_as_json(text.as_bytes()).as_ref(),
+                    Ok(model),
+                    "{name} {}",
+                    c.id
+                );
+                let stem = format!("{name}__{}.{variant}", c.id);
                 pairs.push((
-                    format!("{name}__{}.{variant}.out", c.id),
-                    text.into_bytes(),
+                    format!("out__{stem}"),
+                    text.clone().into_bytes(),
+                    model.clone(),
+                ));
+                let json = pack::yaml_as_json(shown.as_bytes()).expect("rendered reads back");
+                pairs.push((
+                    format!("rendered__{stem}"),
+                    shown.clone().into_bytes(),
                     json,
                 ));
             }
         }
     }
+    for case in same_differentials() {
+        let bytes = std::fs::read(differential_root().join("yaml").join(&case)).unwrap();
+        let json = pack::yaml_as_json(&bytes).expect("same case");
+        pairs.push((format!("in__differential__{case}"), bytes, json));
+    }
+    pairs
+}
+
+/// The YAML differentials PyYAML must read as WinRice does.
+fn same_differentials() -> Vec<String> {
     let dir = differential_root().join("yaml");
     let expected: BTreeMap<String, String> =
         serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
-    for (case, want) in expected {
-        if want == "same" {
-            let bytes = std::fs::read(dir.join(&case)).unwrap();
-            let json = pack::yaml_as_json(&bytes).expect("same case");
-            pairs.push((format!("differential__{case}"), bytes, json));
-        }
-    }
-    pairs
+    expected
+        .into_iter()
+        .filter(|(_, w)| w == "same")
+        .map(|(c, _)| c)
+        .collect()
 }
 
 /// Writes `<name>.yaml` / `<name>.json` pairs for the PyYAML harness
@@ -430,7 +476,12 @@ fn yaml_pairs() -> Vec<(String, Vec<u8>, Value)> {
 #[test]
 fn pairs_for_the_pyyaml_harness() {
     let pairs = yaml_pairs();
-    assert!(pairs.len() >= 200, "only {} pairs", pairs.len());
+    assert!(pairs.len() >= 300, "only {} pairs", pairs.len());
+    // Each `same` differential is compared (PR 24 review test gap).
+    for case in same_differentials() {
+        let name = format!("in__differential__{case}");
+        assert!(pairs.iter().any(|(n, _, _)| *n == name), "{name} missing");
+    }
     let Some(out) = std::env::var_os("WINRICE_PYYAML_OUT") else {
         return;
     };

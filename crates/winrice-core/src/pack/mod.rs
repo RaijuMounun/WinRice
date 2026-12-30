@@ -289,6 +289,8 @@ fn outputs(
     report::Outputs {
         config_with: write(with, "with"),
         config_without: write(without, "without"),
+        model_with: json_of(with),
+        model_without: json_of(without),
         styles: None,
     }
 }
