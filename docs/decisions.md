@@ -23,6 +23,25 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-31: Third fuzz run (run 53027304889): clean; M2 step 9 done
+- **Result:** all five targets ran 30 minutes with `-timeout=2 -rss_limit_mb=1024` and found no crash, timeout or out-of-memory:
+
+  | Target | Runs |
+  | :- | :- |
+  | `manifest` | 24.5 M |
+  | `yaml_front_door` | 985 k |
+  | `callback_parser` | 5.2 M |
+  | `css` | 86.6 k |
+  | `validate_pack` | 55.3 k |
+
+  This meets spec 004 §13's fuzzing item. Everything found earlier is in `packs/regressions/`: 8 inputs from the PR 30 review and runs 1 and 2.
+- **Step 9 in total** (PRs #28–#33):
+  - install plan data (§9);
+  - the 200 ms budget: 27.7 ms on the developer PC, 34.3 ms in CI;
+  - five fuzz targets, with the seed corpus replayed on every CI run.
+  - **Fixed on the way:** three parser panics in the vendored libyaml-safer (patch 2), and two CSS writer round-trip bugs (a lone trailing `\`, a leading U+FEFF).
+- **Next:** the M2 milestone review (security against ADR 0007, architecture against the ADRs and specs, performance, two models, a full mutation run), then M2.5.
+
 ## 2026-12-31: Second fuzz run (run 53021081915)
 - **Result:** `manifest` (18.3 M runs), `yaml_front_door` (1.08 M), `callback_parser` (5.9 M) and `validate_pack` (98 k) ran 30 minutes each with no finding. `css` found a real writer bug, `cause=round_trip`, the first one the new cause caught.
 - **The bug:** in `:root { … } \u{FEFF}`, the `:root` block is dropped (as YASB drops it), so the text starts with U+FEFF. The canonical writer copied it as is. WinRice's front door then read the output back and dropped the leading U+FEFF as a byte order mark, so the model differed, and the component was rejected. Nothing broken shipped, but a valid stylesheet was refused.
