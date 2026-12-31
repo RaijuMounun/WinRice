@@ -23,6 +23,15 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-31: First fuzz run (run 53014234580)
+- **Result:** `manifest`, `yaml_front_door` and `callback_parser` ran 30 minutes with no finding. `css` stopped after 22 minutes and `validate_pack` after 4, both on an L5-011 `problem=output` finding, which the targets treated as a crash.
+- **Neither was a validator bug:**
+  - The `css` input had `\` before a line break. PR 21 decided the CSS self-check refuses that (test `escapes_keep_their_whitespace`).
+  - The `validate_pack` input had a NUL inside its config, which moved YAML text with `${COMPONENT}` into the stylesheet slot. L5-011 `problem=output` refuses `${` outside `url()` by the spec's own wording.
+  - In both cases the component is rejected and nothing broken is written. That is spec 004 §12's "on anything it accepts".
+- **Fix:** the targets no longer treat L5-011 `problem=output` as a crash. The product's CSS self-check (`css::canonical`) already reads every emitted stylesheet back and writes it again, so an output that ships still keeps guarantees 1 and 2. L3-005 as an error stays a crash (spec 004 §5.5 calls it a validator bug). Both inputs are in `packs/regressions/`. They failed before the fix and replay on every run.
+- **Next:** the workflow runs again in full, since two targets fell short of 30 minutes.
+
 ## 2026-12-31: M2 step 9c, fuzz targets (spec 004 §12)
 - **Targets:** `manifest`, `yaml_front_door`, `callback_parser`, `css` and `validate_pack` in `crates/winrice-core/fuzz/` (cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13; its own workspace and lock file, so the main build never needs nightly). Each calls a hidden entry point in `pack::fuzz` that panics when something it accepted breaks guarantee 1 or 2 (spec 004 §7.3). The YAML target writes the canonical text of any tree the front door accepts and reads it back. The others validate a pack and check every output, and they treat an output self-check firing (L5-011 `problem=output`, L3-005 as an error) as a crash. `validate_pack` splits its input at NUL bytes into manifest, config and stylesheet, so one file can change while the others stay valid.
 - **Seeds and regressions:** the fixture test `seeds_for_the_fuzz_targets` sends every file of the catalogue to the targets that read its kind on every CI run: fixtures, generated packs and, in CI, the gallery. Callback strings are taken from `on_…:` lines. With `WINRICE_FUZZ_SEEDS` it also writes the corpus and the 59 widget types as a libFuzzer dictionary. It replays `packs/regressions/fuzz-<target>-<hash>` (spec 004 §10.1) the same way.

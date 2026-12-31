@@ -48,13 +48,16 @@ fn tree(manifest: &[u8], config: &[u8], styles: &[u8]) -> PackTree {
     PackTree { entries }
 }
 
-/// Guarantees 1 and 2 on every output of a report, and the round-trip
-/// self-checks (L5-011 `problem=output`, L3-005 as an error) never firing.
+/// Guarantees 1 and 2 on every output of a report (spec 004 §12: on
+/// what it accepts), and L3-005 never an error, which spec 004 §5.5 calls
+/// a validator bug. L5-011 `problem=output` is not checked: it is how the
+/// CSS self-check rejects a component whose output would not read back
+/// (PR 21: `\` before a line break) or would be read again (`${`, `url(`),
+/// so nothing broken is written; fuzz run 53014234580 found both.
 fn check_report(r: &Report) {
     for f in &r.findings {
         assert!(
-            !(f.rule == "L5-011" && f.args.get("problem").map(String::as_str) == Some("output"))
-                && !(f.rule == "L3-005" && f.severity == Severity::Error),
+            !(f.rule == "L3-005" && f.severity == Severity::Error),
             "an output failed its self-check: {f:?}"
         );
     }
@@ -286,21 +289,18 @@ mod tests {
     }
 
     /// A broken round trip is a panic, not a finding.
+    /// A CSS self-check rejection is a finding, not a crash: the
+    /// component is rejected and nothing broken is written.
     #[test]
-    #[should_panic(expected = "self-check")]
-    fn a_failed_self_check_panics() {
+    fn an_l5_011_rejection_is_not_a_crash() {
         let mut out = crate::pack::report::Builder::default();
-        // Other L5-011 problems are findings about the input.
-        out.push(
-            crate::pack::Finding::new("L5-011", Severity::Error)
-                .component("bar")
-                .arg("problem", "in_value"),
-        );
-        out.push(
-            crate::pack::Finding::new("L5-011", Severity::Error)
-                .component("bar")
-                .arg("problem", "output"),
-        );
+        for p in ["in_value", "output"] {
+            out.push(
+                crate::pack::Finding::new("L5-011", Severity::Error)
+                    .component("bar")
+                    .arg("problem", p),
+            );
+        }
         check_report(&out.finish(None));
     }
 }
