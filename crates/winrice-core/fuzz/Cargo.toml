@@ -1,0 +1,61 @@
+# cargo-fuzz targets for the validator (spec 004 §12, ADR 0009 level 6).
+# Its own workspace, so the main build never needs nightly or libFuzzer.
+# Run on Linux with nightly: see `.github/workflows/fuzz.yml`.
+[package]
+name = "winrice-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+winrice-core = { path = ".." }
+
+[workspace]
+members = ["."]
+
+# The same vendored libyaml-safer as the main workspace.
+[patch.crates-io]
+libyaml-safer = { path = "../../../vendor/libyaml-safer" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_front_door"
+path = "fuzz_targets/yaml_front_door.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "callback_parser"
+path = "fuzz_targets/callback_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "css"
+path = "fuzz_targets/css.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "validate_pack"
+path = "fuzz_targets/validate_pack.rs"
+test = false
+doc = false
+bench = false

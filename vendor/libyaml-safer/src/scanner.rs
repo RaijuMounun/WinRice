@@ -161,9 +161,10 @@ impl<R: BufRead> Scanner<R> {
 
     /// Equivalent to the libyaml macro `READ_LINE`.
     fn read_line_break(&mut self, string: &mut String) {
-        let front = match self.buffer.front().copied() {
-            Some(front) => front,
-            None => panic!("unexpected end of input"),
+        // WinRice patch 2: at the end of input libyaml's `READ_LINE` does
+        // nothing (a block scalar's last line can end there).
+        let Some(front) = self.buffer.front().copied() else {
+            return;
         };
 
         if let ('\r', Some('\n')) = (front, self.buffer.get(1).copied()) {
@@ -1109,7 +1110,8 @@ impl<R: BufRead> Scanner<R> {
                     "did not find expected whitespace or line break",
                 );
             }
-            panic!("TODO: What is expected here?");
+            // WinRice patch 2: a tag directly followed by `,` in a flow
+            // collection is fine in libyaml (`[!tag, x]`); go on.
         }
 
         let end_mark: Mark = self.mark;
@@ -1538,7 +1540,9 @@ impl<R: BufRead> Scanner<R> {
                         break;
                     } else if !single && CHECK!(self.buffer, '\\') {
                         let mut code_length = 0usize;
-                        match self.buffer.get(1).copied().unwrap() {
+                        // WinRice patch 2: `\\` at the end of input is an
+                        // unknown escape, as libyaml's NUL sentinel makes it.
+                        match self.buffer.get(1).copied().unwrap_or('\0') {
                             '0' => {
                                 string.push('\0');
                             }
