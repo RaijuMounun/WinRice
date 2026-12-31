@@ -48,13 +48,18 @@ fn tree(manifest: &[u8], config: &[u8], styles: &[u8]) -> PackTree {
     PackTree { entries }
 }
 
-/// Guarantees 1 and 2 on every output of a report, and the round-trip
-/// self-checks (L5-011 `problem=output`, L3-005 as an error) never firing.
+/// Guarantees 1 and 2 on every output of a report (spec 004 §12: on
+/// what it accepts), and no output self-check failing for a reason that
+/// is a validator bug: L3-005 as an error (spec 004 §5.5), or L5-011
+/// `problem=output` with `cause=round_trip`. The other L5-011 causes are
+/// refusals by design (`unsafe_text`: `${` or `url(` that would be read
+/// again; `line_break_escape`: PR 21), which reject the component.
 fn check_report(r: &Report) {
     for f in &r.findings {
+        let cause = f.args.get("cause").map(String::as_str);
         assert!(
-            !(f.rule == "L5-011" && f.args.get("problem").map(String::as_str) == Some("output"))
-                && !(f.rule == "L3-005" && f.severity == Severity::Error),
+            !(f.rule == "L3-005" && f.severity == Severity::Error)
+                && !(f.rule == "L5-011" && cause == Some("round_trip")),
             "an output failed its self-check: {f:?}"
         );
     }
@@ -285,22 +290,33 @@ mod tests {
         validate_pack(&[MANIFEST.as_bytes(), b"", b"\\"].join(&0u8));
     }
 
-    /// A broken round trip is a panic, not a finding.
+    /// PR 32 review finding 1: a CSS writer bug (the output doesn't read
+    /// back) is still a crash.
     #[test]
     #[should_panic(expected = "self-check")]
-    fn a_failed_self_check_panics() {
+    fn an_l5_011_round_trip_failure_is_a_crash() {
         let mut out = crate::pack::report::Builder::default();
-        // Other L5-011 problems are findings about the input.
         out.push(
             crate::pack::Finding::new("L5-011", Severity::Error)
                 .component("bar")
-                .arg("problem", "in_value"),
+                .arg("problem", "output")
+                .arg("cause", "round_trip"),
         );
-        out.push(
-            crate::pack::Finding::new("L5-011", Severity::Error)
-                .component("bar")
-                .arg("problem", "output"),
-        );
+        check_report(&out.finish(None));
+    }
+
+    /// A CSS self-check rejection is a finding, not a crash: the
+    /// component is rejected and nothing broken is written.
+    #[test]
+    fn an_l5_011_rejection_is_not_a_crash() {
+        let mut out = crate::pack::report::Builder::default();
+        for p in ["in_value", "output"] {
+            out.push(
+                crate::pack::Finding::new("L5-011", Severity::Error)
+                    .component("bar")
+                    .arg("problem", p),
+            );
+        }
         check_report(&out.finish(None));
     }
 }
