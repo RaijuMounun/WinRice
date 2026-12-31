@@ -1,6 +1,7 @@
 //! The validation report (spec 004 §2.2).
 
 use super::manifest::Manifest;
+use super::plan::Plan;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,6 +121,8 @@ pub struct ComponentReport {
     #[doc(hidden)]
     #[serde(skip)]
     pub css_processed: Option<CssProcessed>,
+    /// Install plan data (spec 004 §9); `None` for a rejected component.
+    pub plan: Option<Plan>,
 }
 
 /// The text WinRice reads a `styles.css` as, before the L5-013 removals,
@@ -279,6 +282,8 @@ pub struct Builder {
     /// Components rejected by an error that isn't listed (past a layer's
     /// cap, spec 004 §5.7).
     pub rejected: BTreeSet<String>,
+    /// Plan data per component id, filled in by `finish`.
+    pub plans: BTreeMap<String, Plan>,
 }
 
 impl Builder {
@@ -320,6 +325,27 @@ impl Builder {
                     } else {
                         Verdict::Consent
                     };
+                    let outputs = if verdict == Verdict::Rejected {
+                        None
+                    } else {
+                        self.outputs.remove(&c.id).map(|mut o| {
+                            o.styles = self.styles.remove(&c.id);
+                            o
+                        })
+                    };
+                    let plan = self
+                        .plans
+                        .remove(&c.id)
+                        .filter(|_| verdict != Verdict::Rejected);
+                    let plan = plan.map(|mut p| {
+                        let mine: Vec<&Finding> = self
+                            .findings
+                            .iter()
+                            .filter(|f| f.component.as_deref() == Some(c.id.as_str()))
+                            .collect();
+                        super::plan::finish(&mut p, outputs.as_ref(), &mine);
+                        p
+                    });
                     ComponentReport {
                         id: c.id.clone(),
                         slot: c.slot.clone(),
@@ -328,14 +354,8 @@ impl Builder {
                         commands_digest: cmds.digest,
                         widgets_losing: cmds.losing,
                         css_processed: self.processed.remove(&c.id),
-                        outputs: if verdict == Verdict::Rejected {
-                            None
-                        } else {
-                            self.outputs.remove(&c.id).map(|mut o| {
-                                o.styles = self.styles.remove(&c.id);
-                                o
-                            })
-                        },
+                        outputs,
+                        plan,
                     }
                 })
                 .collect(),
