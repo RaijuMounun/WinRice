@@ -203,3 +203,22 @@ fn empty_roots_and_deep_lists() {
         concat!("\"a\":\n", "  \"b\":\n", "    - - 1\n", "      - - 2\n",)
     );
 }
+
+/// PR 30 review finding 3: an escape at the end of input is U+FFFD, and
+/// the output keeps that value; `\` before a line break stays a delimiter,
+/// and an escaped backslash stays as written.
+#[test]
+fn an_escape_at_the_end_of_input_keeps_its_value() {
+    for (src, want) in [
+        ("\\", "\u{FFFD}\n"),
+        (".a { color: red; }\n\\", ".a { color: red; }\n\u{FFFD}\n"),
+        ("ab\\", "ab\u{FFFD}\n"),
+        ("ab\\\\", "ab\\\\\n"),
+        ("ab\\\\\\", "ab\\\\\u{FFFD}\n"),
+        ("\\\n", "\\\n"),
+    ] {
+        let got = css(src, false, Urls::Relative).expect("writes");
+        assert_eq!(got, want, "{src:?}");
+        assert_eq!(css_tokens(src), css_tokens(&got), "{src:?}");
+    }
+}

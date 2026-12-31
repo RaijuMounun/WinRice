@@ -28,6 +28,13 @@ Project decisions, newest first. This is the full log: read the entries for the 
 - **Seeds and regressions:** the fixture test `seeds_for_the_fuzz_targets` sends every file of the catalogue to the targets that read its kind on every CI run: fixtures, generated packs and, in CI, the gallery. Callback strings are taken from `on_…:` lines. With `WINRICE_FUZZ_SEEDS` it also writes the corpus and the 59 widget types as a libFuzzer dictionary. It replays `packs/regressions/fuzz-<target>-<hash>` (spec 004 §10.1) the same way.
 - **Running:** `.github/workflows/fuzz.yml` is started by hand (workflow_dispatch, `minutes`, default 30). It runs one job per target on `ubuntu-latest` with nightly, `-timeout=2 -rss_limit_mb=1024`, and the dictionary for the YAML and pack targets. A crash uploads its input. The regular CI only checks that the fuzz crate builds. Fuzzing every PR would add a nightly install and minutes of runtime to each one.
 - **Mutation testing:** `pack/fuzz.rs` and `policy::fuzz_callback` are test code and are excluded in `.cargo/mutants.toml`, like `sys/fake.rs`.
+- **Review fixes (PR 30), before the first fuzz run:**
+  - The reviewer's scratch fuzzing found three panics in the vendored `libyaml-safer` on untrusted YAML. With `panic = "abort"`, a pack could end the process. They are fixed as patch 2 (`vendor/libyaml-safer/PATCHES.md`), following libyaml's C behaviour.
+  - It also found that a stylesheet ending in a lone `\` failed the CSS self-check (L5-011 `problem=output`). CSS reads that escape as U+FFFD, but the writer copied the `\`, and the line break after it made it a delimiter. A token whose source ends in an unescaped `\` is now written with U+FFFD in its place.
+  - All five inputs are in `packs/regressions/`, red first.
+  - `fuzz.yml` set `runner.temp` in a job's `env`, where it isn't allowed. The `minutes` input is now a number, and the job timeout follows it.
+  - `validate_pack`'s parts are positional, so an empty config no longer shifts the stylesheet into its slot.
+  - Each `check_report` assertion has a test that makes it panic.
 - **New dependency:** `libfuzzer-sys`. The approved spec names cargo-fuzz, so it is the one dependency that choice brings. It lives only in the fuzz crate.
 
 ## 2026-12-31: M2 step 9b, the 200 ms budget (spec 004 §12)

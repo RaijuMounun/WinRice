@@ -12,7 +12,8 @@ on:
     inputs:
       minutes:
         description: Minutes per target
-        default: "30"
+        type: number
+        default: 30
 
 permissions:
   contents: read
@@ -23,15 +24,18 @@ env:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # The run plus the setup, so a long run isn't cancelled (a cancelled job
+    # uploads nothing).
+    timeout-minutes: ${{ inputs.minutes + 30 }}
     strategy:
       fail-fast: false
       matrix:
         target: [manifest, yaml_front_door, callback_parser, css, validate_pack]
     env:
       WINRICE_GALLERY: ${{ github.workspace }}/yasb-themes
-      WINRICE_FUZZ_SEEDS: ${{ runner.temp }}/seeds
     steps:
+      # `runner` isn't available in a job's env.
+      - run: echo "WINRICE_FUZZ_SEEDS=$RUNNER_TEMP/seeds" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

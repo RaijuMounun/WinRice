@@ -288,8 +288,22 @@ fn css_block(
                 out.push_str(";\n");
                 fresh = true;
             }
-            _ => out.push_str(plain(p.slice_from(at))?),
+            Token::Delim(_) => out.push_str(plain(p.slice_from(at))?),
+            _ => out.push_str(&eof_escape(plain(p.slice_from(at))?)),
         }
+    }
+}
+
+/// A token whose source ends in an unescaped `\` took it as an escape at
+/// the end of input, which CSS reads as U+FFFD; written as is, the line
+/// break after it would make it a `\` delimiter instead (PR 30 review
+/// finding 3). The character itself keeps the token's value.
+fn eof_escape(slice: &str) -> std::borrow::Cow<'_, str> {
+    let backslashes = slice.bytes().rev().take_while(|&b| b == b'\\').count();
+    if backslashes % 2 == 1 {
+        format!("{}\u{FFFD}", &slice[..slice.len() - 1]).into()
+    } else {
+        slice.into()
     }
 }
 
