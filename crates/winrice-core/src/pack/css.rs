@@ -148,13 +148,15 @@ pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
     let processed = model.as_ref().map(|m| m.processed.clone());
     let output = model.map(|m| canonical(&m, colors, pack));
     let output = match output {
-        Some(None) => {
-            raw.push(Raw::new("L5-011", 0, problem("output")));
+        Some(Err(cause)) => {
+            let mut args = problem("output");
+            args.push(("cause", cause.to_owned()));
+            raw.push(Raw::new("L5-011", 0, args));
             None
         }
         // Variables can make the output far larger than the file; it is
         // held to the file's own limit (PR 21 review finding 3).
-        Some(Some(o)) if o.len() > super::files::MAX_STYLES => {
+        Some(Ok(o)) if o.len() > super::files::MAX_STYLES => {
             let args = vec![
                 ("bytes", o.len().to_string()),
                 ("max", super::files::MAX_STYLES.to_string()),
@@ -162,7 +164,7 @@ pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
             raw.push(Raw::new("L1-007", 0, args));
             None
         }
-        o => o.flatten(),
+        o => o.and_then(Result::ok),
     };
     Checked {
         hits: positions(&text, raw),
@@ -176,23 +178,40 @@ pub(super) fn check(bytes: &[u8], colors: bool, pack: &Pack<'_>) -> Checked {
 /// back with no finding and writes it again to the same bytes (guarantees
 /// 1 and 2, spec 004 §7.3). It is checked with the `url()` targets as the
 /// pack wrote them; the template differs only in those.
-fn canonical(m: &Model, colors: bool, pack: &Pack<'_>) -> Option<String> {
-    let plain = super::canon::css(&m.text, m.imported, super::canon::Urls::Relative)?;
+fn canonical(m: &Model, colors: bool, pack: &Pack<'_>) -> Result<String, &'static str> {
+    use super::canon::{Urls, css};
+    // `url(` or `${` outside a `url()` target: refused by design (L5-011).
+    let plain = css(&m.text, m.imported, Urls::Relative).ok_or("unsafe_text")?;
     let (_, raw, unlisted, again) = read(plain.as_bytes(), colors, pack);
     // An error leaves no model; anything else L5 finds (a removal, a
     // note) can't come out of a canonical text.
-    let again = again?;
+    let again = again.ok_or_else(|| failed(m))?;
     debug_assert!(
         raw.is_empty() && !unlisted,
         "{:?}",
         raw.iter().map(|r| r.rule).collect::<Vec<_>>()
     );
-    let twice = super::canon::css(&again.text, again.imported, super::canon::Urls::Relative)?;
+    let twice = css(&again.text, again.imported, Urls::Relative).ok_or_else(|| failed(m))?;
     let same = super::canon::css_tokens(&m.text) == super::canon::css_tokens(&again.text);
     if twice != plain || !same {
-        return None;
+        return Err(failed(m));
     }
-    super::canon::css(&m.text, m.imported, super::canon::Urls::Template)
+    css(&m.text, m.imported, Urls::Template).ok_or("unsafe_text")
+}
+
+/// Why an output didn't read back: a `\` delimiter (a backslash before a
+/// line break), which the one-line-per-rule form can't keep and is refused
+/// by design (PR 21), or anything else, a writer bug (`round_trip`; the
+/// fuzz targets count it as a crash, PR 32 review finding 1).
+fn failed(m: &Model) -> &'static str {
+    let delim = super::canon::css_tokens(&m.text)
+        .iter()
+        .any(|i| matches!(i, super::canon::Item::Token(t) if t == "Delim('\\\\')"));
+    if delim {
+        "line_break_escape"
+    } else {
+        "round_trip"
+    }
 }
 
 /// The text the hits' offsets count in, the hits, whether an error went

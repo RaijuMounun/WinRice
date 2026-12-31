@@ -1243,7 +1243,11 @@ fn an_output_that_would_be_read_again_is_refused() {
         "a{font-family:\"url(x)\"}",
         "a{font-family:\"${COMPONENT}\"}",
     ] {
-        assert_eq!(run(css), ["L5-011@1:1 problem=output"], "{css}");
+        assert_eq!(
+            run(css),
+            ["L5-011@1:1 problem=output cause=unsafe_text"],
+            "{css}"
+        );
         assert_eq!(output(css, false), None, "{css}");
     }
 }
@@ -1289,7 +1293,11 @@ fn escapes_keep_their_whitespace() {
         Some(".a\\31\n .b { c:d }\n")
     );
     for css in [".a\\\n.b { color: red; }", "a{b:rgb(1\\\n)}"] {
-        assert_eq!(run(css), ["L5-011@1:1 problem=output"], "{css:?}");
+        assert_eq!(
+            run(css),
+            ["L5-011@1:1 problem=output cause=line_break_escape"],
+            "{css:?}"
+        );
     }
 }
 
@@ -1320,7 +1328,7 @@ fn removals_and_url_case() {
     );
     assert_eq!(
         run("a{font-family:\"URL(x)\"}"),
-        ["L5-011@1:1 problem=output"]
+        ["L5-011@1:1 problem=output cause=unsafe_text"]
     );
 }
 
@@ -1338,7 +1346,10 @@ fn output_layout_edges() {
         Some("a { image:url(\"${COMPONENT}/assets/icon.png\") }\n")
     );
     // Only the token comparison sees this one: `\ 2` is an escape.
-    assert_eq!(run("a{b:rgb(1\\\n 2)}"), ["L5-011@1:1 problem=output"]);
+    assert_eq!(
+        run("a{b:rgb(1\\\n 2)}"),
+        ["L5-011@1:1 problem=output cause=line_break_escape"]
+    );
     // Exactly at `styles.css`'s limit is fine, one byte over is not.
     let max = crate::pack::files::MAX_STYLES;
     let css = |len: usize| {

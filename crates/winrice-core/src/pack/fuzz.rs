@@ -49,15 +49,17 @@ fn tree(manifest: &[u8], config: &[u8], styles: &[u8]) -> PackTree {
 }
 
 /// Guarantees 1 and 2 on every output of a report (spec 004 §12: on
-/// what it accepts), and L3-005 never an error, which spec 004 §5.5 calls
-/// a validator bug. L5-011 `problem=output` is not checked: it is how the
-/// CSS self-check rejects a component whose output would not read back
-/// (PR 21: `\` before a line break) or would be read again (`${`, `url(`),
-/// so nothing broken is written; fuzz run 53014234580 found both.
+/// what it accepts), and no output self-check failing for a reason that
+/// is a validator bug: L3-005 as an error (spec 004 §5.5), or L5-011
+/// `problem=output` with `cause=round_trip`. The other L5-011 causes are
+/// refusals by design (`unsafe_text`: `${` or `url(` that would be read
+/// again; `line_break_escape`: PR 21), which reject the component.
 fn check_report(r: &Report) {
     for f in &r.findings {
+        let cause = f.args.get("cause").map(String::as_str);
         assert!(
-            !(f.rule == "L3-005" && f.severity == Severity::Error),
+            !(f.rule == "L3-005" && f.severity == Severity::Error)
+                && !(f.rule == "L5-011" && cause == Some("round_trip")),
             "an output failed its self-check: {f:?}"
         );
     }
@@ -288,7 +290,21 @@ mod tests {
         validate_pack(&[MANIFEST.as_bytes(), b"", b"\\"].join(&0u8));
     }
 
-    /// A broken round trip is a panic, not a finding.
+    /// PR 32 review finding 1: a CSS writer bug (the output doesn't read
+    /// back) is still a crash.
+    #[test]
+    #[should_panic(expected = "self-check")]
+    fn an_l5_011_round_trip_failure_is_a_crash() {
+        let mut out = crate::pack::report::Builder::default();
+        out.push(
+            crate::pack::Finding::new("L5-011", Severity::Error)
+                .component("bar")
+                .arg("problem", "output")
+                .arg("cause", "round_trip"),
+        );
+        check_report(&out.finish(None));
+    }
+
     /// A CSS self-check rejection is a finding, not a crash: the
     /// component is rejected and nothing broken is written.
     #[test]
