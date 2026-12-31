@@ -24,9 +24,10 @@ env:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    # The run plus the setup, so a long run isn't cancelled (a cancelled job
-    # uploads nothing).
-    timeout-minutes: ${{ inputs.minutes + 30 }}
+    # Expressions have no arithmetic, so the timeout is fixed: room for a
+    # run of up to 240 minutes plus the setup (a cancelled job uploads
+    # nothing). The fuzz step refuses a longer run.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +55,10 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           TARGET: ${{ matrix.target }}
         run: |
+          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 240 ]; then
+            echo "minutes must be 1 to 240 (0 means no limit to libFuzzer)" >&2
+            exit 1
+          fi
           dict=""
           case "$TARGET" in
             yaml_front_door|validate_pack) dict="-dict=$WINRICE_FUZZ_SEEDS/widget-types.dict" ;;
