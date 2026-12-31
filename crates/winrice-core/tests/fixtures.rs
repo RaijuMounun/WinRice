@@ -632,7 +632,8 @@ fn catalogue() -> Vec<(String, PackTree)> {
 
 /// The gallery's themes with a `config.yaml` and a `styles.css`, each with
 /// those two files as component `bar` of a pack; empty without
-/// `WINRICE_GALLERY`. The rest of a theme folder (`theme.json`,
+/// `WINRICE_GALLERY`, and then at least the 73 themes of the pinned
+/// commit (PR 26 review finding 1). The rest of a theme folder (`theme.json`,
 /// `readme.md`, `image.png`, `assets/preview-*.jpg`) is the gallery's
 /// own listing, which YASB never reads.
 fn gallery() -> Vec<(String, PackTree)> {
@@ -667,6 +668,11 @@ fn gallery() -> Vec<(String, PackTree)> {
         out.push((id, PackTree { entries }));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(
+        out.len() >= 73,
+        "WINRICE_GALLERY holds {} themes",
+        out.len()
+    );
     out
 }
 
@@ -686,10 +692,33 @@ fn gallery_summary(r: &Report) -> Value {
             serde_json::to_string(&f.args).unwrap()
         )
     }));
+    // Each component's verdict, commands, widgets that lose something and
+    // a digest of each output (PR 26 review finding 2).
+    let digest = |s: &str| {
+        use sha2::Digest as _;
+        let d = sha2::Sha256::digest(s.as_bytes());
+        d.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
     let components: BTreeMap<&str, Value> = r
         .components
         .iter()
-        .map(|c| (c.id.as_str(), serde_json::to_value(c.verdict).unwrap()))
+        .map(|c| {
+            let outputs = c.outputs.as_ref().map(|o| {
+                serde_json::json!({
+                    "with": digest(&o.config_with),
+                    "without": digest(&o.config_without),
+                    "styles": o.styles.as_deref().map(digest),
+                })
+            });
+            let v = serde_json::json!({
+                "verdict": c.verdict,
+                "commands": c.commands,
+                "commands_digest": c.commands_digest,
+                "widgets_losing": c.widgets_losing,
+                "outputs": outputs,
+            });
+            (c.id.as_str(), v)
+        })
         .collect();
     serde_json::json!({ "pack": r.pack, "components": components, "findings": findings })
 }
@@ -710,7 +739,12 @@ fn the_gallery_gets_its_recorded_reports() {
         .map(|(id, t)| (id.clone(), gallery_summary(&pack::validate(t, &ctx))))
         .collect();
     let file = gallery_record();
-    if std::env::var_os("WINRICE_BLESS").is_some() {
+    // Only an explicit `1`, and never in CI (PR 26 review finding 3).
+    if std::env::var("WINRICE_BLESS").as_deref() == Ok("1") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI never records the gallery"
+        );
         let record = serde_json::json!({ "commit": GALLERY_COMMIT, "themes": got });
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, serde_json::to_string_pretty(&record).unwrap() + "\n").unwrap();
@@ -754,6 +788,15 @@ fn ci_fetches_the_recorded_gallery_commit() {
         ci.contains(&format!("ref: {GALLERY_COMMIT}")),
         "ci.yml pins another commit"
     );
+    // The job runs the gallery: the checkout lands where the variable
+    // points (PR 26 review finding 1).
+    for line in [
+        "      WINRICE_GALLERY: ${{ github.workspace }}/yasb-themes\n",
+        "          repository: amnweb/yasb-themes\n",
+        "          path: yasb-themes\n",
+    ] {
+        assert!(ci.contains(line), "ci.yml lacks {line:?}");
+    }
     let want: Value = serde_json::from_slice(&std::fs::read(gallery_record()).unwrap()).unwrap();
     assert_eq!(want["commit"], GALLERY_COMMIT);
     let themes = want["themes"].as_object().map_or(0, serde_json::Map::len);
