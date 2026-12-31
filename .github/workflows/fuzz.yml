@@ -55,8 +55,8 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           TARGET: ${{ matrix.target }}
         run: |
-          if [ "$MINUTES" -gt 240 ]; then
-            echo "minutes must be at most 240" >&2
+          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 240 ]; then
+            echo "minutes must be 1 to 240 (0 means no limit to libFuzzer)" >&2
             exit 1
           fi
           dict=""
