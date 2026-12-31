@@ -23,6 +23,16 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-31: M2 step 8c, the gallery regression set
+
+Reversible details within spec 004 §5.7.1 guard 2. The user chose to fetch the gallery at a pinned commit.
+- **The fetch:** CI's `core-linux` checks out `amnweb/yasb-themes` at `408a6681e31445546acd497ce91a40f15dd743ad` (MIT) and sets `WINRICE_GALLERY` for the whole job. A test checks that `ci.yml` pins the same commit as the record.
+- **One theme, one pack:** each theme with a `config.yaml` and a `styles.css` becomes a one-component pack, component `bar`, holding those two files only. `theme.json`, `readme.md`, `image.png` and `assets/preview-*.jpg` are the gallery's own listing, which YASB never reads; with them, every theme failed L1-004.
+- **The record:** `tests/fixtures/gallery/expected.json` holds the commit and, per theme, the pack and component verdicts and every finding (rule, severity, file:line:column, path, args). `the_gallery_gets_its_recorded_reports` compares and lists each theme that differs. `WINRICE_BLESS=1` rewrites the record, and the diff of the record shows what changed.
+- **Shared catalogue:** the PyYAML pairs and the CSS harness cases now come from one `catalogue()`: fixtures, generated packs, and the gallery when it is fetched. Both differentials therefore cover the gallery too.
+- **PR 26 review fixes:** the record also holds each component's commands, commands digest, widgets that lose something, and a SHA-256 of each output. With `WINRICE_GALLERY` set, fewer than 73 themes fails the run. The CI test checks the env line, the repository and the checkout path. Only `WINRICE_BLESS=1` rewrites the record, and never with `CI` set.
+- **First record:** 73 themes, 12 consent and 61 rejected, mostly through L4-025 (131 hits) and L4-023 (40). Whether those should become removals is still an open question (status.md). CSS: all 77 gallery cases match YASB's `CSSProcessor`.
+
 ## 2026-12-30: M2 step 8b, the CSSProcessor harness
 
 Reversible details within spec 004 §5.7.1 and §10.4. The user chose to vendor the YASB file.

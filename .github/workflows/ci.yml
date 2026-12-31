@@ -41,8 +41,18 @@ jobs:
   # against the fake system, the database, the store and the pack code.
   core-linux:
     runs-on: ubuntu-latest
+    env:
+      # The gallery regression set (spec 004 §5.7.1 guard 2); every catalogue
+      # test and both differential harnesses then cover the gallery too.
+      WINRICE_GALLERY: ${{ github.workspace }}/yasb-themes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amnweb/yasb-themes
+          ref: 408a6681e31445546acd497ce91a40f15dd743ad
+          path: yasb-themes
+          persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy -p winrice-core --all-targets --locked -- -D warnings
       - run: cargo test -p winrice-core --locked

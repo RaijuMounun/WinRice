@@ -387,21 +387,7 @@ fn yaml_differentials_get_their_expected_result() {
 ///   loads, with WinRice's reading of it (PR 24 review finding 2).
 fn yaml_pairs() -> Vec<(String, Vec<u8>, Value)> {
     let ctx = Context::current();
-    let trees = fixtures()
-        .into_iter()
-        .map(|d| {
-            let name = d
-                .strip_prefix(fixtures_root())
-                .unwrap()
-                .display()
-                .to_string();
-            (name.replace(['\\', '/'], "__"), read_tree(&d))
-        })
-        .chain(
-            generated::all()
-                .into_iter()
-                .map(|g| (format!("generated__{}", g.name), g.tree)),
-        );
+    let trees = catalogue();
     let folder = |id: &str| Some(pack::stand_in(id));
     let mut pairs = Vec::new();
     for (name, tree) in trees {
@@ -511,21 +497,7 @@ type Files = Vec<(&'static str, Vec<u8>)>;
 #[test]
 fn cases_for_the_css_harness() {
     let ctx = Context::current();
-    let trees = fixtures()
-        .into_iter()
-        .map(|d| {
-            let name = d
-                .strip_prefix(fixtures_root())
-                .unwrap()
-                .display()
-                .to_string();
-            (name.replace(['\\', '/'], "__"), read_tree(&d))
-        })
-        .chain(
-            generated::all()
-                .into_iter()
-                .map(|g| (format!("generated__{}", g.name), g.tree)),
-        );
+    let trees = catalogue();
     let folder = |id: &str| Some(pack::stand_in(id));
     let mut cases: Vec<(String, Files)> = Vec::new();
     let mut removals = 0;
@@ -620,4 +592,213 @@ fn component_path(manifest: Option<&[u8]>, id: &str) -> String {
         .find(|c| c["id"] == id)
         .unwrap();
     c["path"].as_str().unwrap().to_owned()
+}
+
+/// The amnweb/yasb-themes commit the gallery regression set is pinned to
+/// (spec 004 §5.7.1 guard 2); CI checks it out there.
+const GALLERY_COMMIT: &str = "408a6681e31445546acd497ce91a40f15dd743ad";
+
+fn gallery_record() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gallery/expected.json")
+}
+
+/// Every pack the catalogue checks: the fixtures, the generated packs and,
+/// when `WINRICE_GALLERY` names a checkout of the gallery, each gallery
+/// theme as a one-component pack (`gallery__<id>`).
+fn catalogue() -> Vec<(String, PackTree)> {
+    let mut all: Vec<(String, PackTree)> = fixtures()
+        .into_iter()
+        .map(|d| {
+            let name = d
+                .strip_prefix(fixtures_root())
+                .unwrap()
+                .display()
+                .to_string();
+            (name.replace(['\\', '/'], "__"), read_tree(&d))
+        })
+        .chain(
+            generated::all()
+                .into_iter()
+                .map(|g| (format!("generated__{}", g.name), g.tree)),
+        )
+        .collect();
+    all.extend(
+        gallery()
+            .into_iter()
+            .map(|(id, t)| (format!("gallery__{id}"), t)),
+    );
+    all
+}
+
+/// The gallery's themes with a `config.yaml` and a `styles.css`, each with
+/// those two files as component `bar` of a pack; empty without
+/// `WINRICE_GALLERY`, and then at least the 73 themes of the pinned
+/// commit (PR 26 review finding 1). The rest of a theme folder (`theme.json`,
+/// `readme.md`, `image.png`, `assets/preview-*.jpg`) is the gallery's
+/// own listing, which YASB never reads.
+fn gallery() -> Vec<(String, PackTree)> {
+    let Some(root) = std::env::var_os("WINRICE_GALLERY") else {
+        return Vec::new();
+    };
+    let manifest = br#"{"schema_version":1,"version":"1.0.0","name":{"en":"Gallery"},"license":"MIT","components":[{"id":"bar","slot":"yasb","name":{"en":"Bar"},"tool":{"name":"yasb","version":">=2.0.0, <3.0.0"},"path":"components/bar"}]}"#;
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(PathBuf::from(root).join("themes")).unwrap() {
+        let dir = e.unwrap().path();
+        if !dir.join("config.yaml").is_file() || !dir.join("styles.css").is_file() {
+            continue;
+        }
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let dirs = ["components", "components/bar"].map(|p| Entry {
+            path: p.into(),
+            kind: EntryKind::Dir,
+            bytes: Vec::new(),
+        });
+        let mut entries = Vec::from(dirs);
+        entries.push(Entry {
+            path: "winrice.json".into(),
+            kind: EntryKind::File,
+            bytes: manifest.to_vec(),
+        });
+        entries.extend(["config.yaml", "styles.css"].map(|name| Entry {
+            path: format!("components/bar/{name}"),
+            kind: EntryKind::File,
+            bytes: std::fs::read(dir.join(name)).unwrap(),
+        }));
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        out.push((id, PackTree { entries }));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(
+        out.len() >= 73,
+        "WINRICE_GALLERY holds {} themes",
+        out.len()
+    );
+    out
+}
+
+/// One gallery report as the regression set records it: the verdicts and
+/// every finding with its severity, place and arguments.
+fn gallery_summary(r: &Report) -> Value {
+    let findings = sorted(r.findings.iter().map(|f| {
+        let sev = serde_json::to_value(f.severity).unwrap();
+        format!(
+            "{} {} {}:{}:{} {} {}",
+            f.rule,
+            sev.as_str().unwrap(),
+            f.file.as_deref().unwrap_or("-"),
+            f.line.unwrap_or(0),
+            f.column.unwrap_or(0),
+            f.path.as_deref().unwrap_or("-"),
+            serde_json::to_string(&f.args).unwrap()
+        )
+    }));
+    // Each component's verdict, commands, widgets that lose something and
+    // a digest of each output (PR 26 review finding 2).
+    let digest = |s: &str| {
+        use sha2::Digest as _;
+        let d = sha2::Sha256::digest(s.as_bytes());
+        d.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let components: BTreeMap<&str, Value> = r
+        .components
+        .iter()
+        .map(|c| {
+            let outputs = c.outputs.as_ref().map(|o| {
+                serde_json::json!({
+                    "with": digest(&o.config_with),
+                    "without": digest(&o.config_without),
+                    "styles": o.styles.as_deref().map(digest),
+                })
+            });
+            let v = serde_json::json!({
+                "verdict": c.verdict,
+                "commands": c.commands,
+                "commands_digest": c.commands_digest,
+                "widgets_losing": c.widgets_losing,
+                "outputs": outputs,
+            });
+            (c.id.as_str(), v)
+        })
+        .collect();
+    serde_json::json!({ "pack": r.pack, "components": components, "findings": findings })
+}
+
+/// The gallery regression set (spec 004 §5.7.1 guard 2): every theme of
+/// the pinned gallery gets the report recorded in
+/// `tests/fixtures/gallery/expected.json`. Runs when `WINRICE_GALLERY`
+/// names the checkout; `WINRICE_BLESS=1` rewrites the record instead.
+#[test]
+fn the_gallery_gets_its_recorded_reports() {
+    let themes = gallery();
+    if themes.is_empty() {
+        return;
+    }
+    let ctx = Context::current();
+    let got: BTreeMap<String, Value> = themes
+        .iter()
+        .map(|(id, t)| (id.clone(), gallery_summary(&pack::validate(t, &ctx))))
+        .collect();
+    let file = gallery_record();
+    // Only an explicit `1`, and never in CI (PR 26 review finding 3).
+    if std::env::var("WINRICE_BLESS").as_deref() == Ok("1") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI never records the gallery"
+        );
+        let record = serde_json::json!({ "commit": GALLERY_COMMIT, "themes": got });
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, serde_json::to_string_pretty(&record).unwrap() + "\n").unwrap();
+        return;
+    }
+    let want: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        want["commit"], GALLERY_COMMIT,
+        "the record is for another commit"
+    );
+    let empty = serde_json::Map::new();
+    let recorded = want["themes"].as_object().unwrap_or(&empty);
+    let ids: BTreeSet<&String> = recorded.keys().chain(got.keys()).collect();
+    let problems: Vec<String> = ids
+        .into_iter()
+        .filter(|id| recorded.get(*id) != got.get(*id))
+        .map(|id| {
+            let show = |v: Option<&Value>| v.map_or("none".to_owned(), Value::to_string);
+            format!(
+                "{id}:\n  recorded {}\n  now      {}",
+                show(recorded.get(id)),
+                show(got.get(id))
+            )
+        })
+        .collect();
+    assert!(
+        problems.is_empty(),
+        "{} themes differ (WINRICE_BLESS=1 records the new reports):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+/// CI checks the gallery out at the commit the record is for, and the
+/// record holds the whole gallery.
+#[test]
+fn ci_fetches_the_recorded_gallery_commit() {
+    let ci = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let ci = std::fs::read_to_string(ci).unwrap();
+    assert!(
+        ci.contains(&format!("ref: {GALLERY_COMMIT}")),
+        "ci.yml pins another commit"
+    );
+    // The job runs the gallery: the checkout lands where the variable
+    // points (PR 26 review finding 1).
+    for line in [
+        "      WINRICE_GALLERY: ${{ github.workspace }}/yasb-themes\n",
+        "          repository: amnweb/yasb-themes\n",
+        "          path: yasb-themes\n",
+    ] {
+        assert!(ci.contains(line), "ci.yml lacks {line:?}");
+    }
+    let want: Value = serde_json::from_slice(&std::fs::read(gallery_record()).unwrap()).unwrap();
+    assert_eq!(want["commit"], GALLERY_COMMIT);
+    let themes = want["themes"].as_object().map_or(0, serde_json::Map::len);
+    assert!(themes >= 70, "the record holds {themes} themes");
 }
