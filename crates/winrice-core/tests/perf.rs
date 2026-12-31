@@ -122,8 +122,17 @@ fn the_typical_pack_is_typical() {
     let bar = &r.components[0];
     assert_eq!(bar.verdict, Verdict::Consent, "{:?}", r.findings);
     assert_eq!(bar.commands.len(), EXECS, "{:?}", bar.commands);
-    let files = |i: usize| r.components[i].plan.as_ref().expect("plan").files.len();
-    assert_eq!((files(0), files(1)), (20, 5));
+    let files = |i: usize| r.components[i].plan.as_ref().expect("plan").files.clone();
+    let bytes = |i: usize| files(i).iter().map(|f| f.size).sum::<u64>();
+    assert_eq!((files(0).len(), files(1).len()), (20, 5));
+    // Literal numbers from spec 004 §12, not the constants above.
+    assert_eq!((bytes(0), bytes(1)), (2_000_000, 40_000_000));
+    let config = text("components/bar/config.yaml");
+    assert_eq!(
+        config.matches("type: \"yasb.clock.ClockWidget\"").count(),
+        40
+    );
+    assert_eq!(config.matches("exec cmd").count(), 5);
     assert_eq!(r.components[1].verdict, Verdict::Ok);
 }
 

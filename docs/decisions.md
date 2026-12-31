@@ -25,7 +25,7 @@ Project decisions, newest first. This is the full log: read the entries for the 
 
 ## 2026-12-31: M2 step 9b, the 200 ms budget (spec 004 §12)
 - **Typical pack in memory, not in `perf/typical`:** `crates/winrice-core/tests/perf.rs` builds it (600-line config with 40 clock instances and 5 `exec` callbacks, 2,000-line stylesheet, 20 assets of 100 KB, 5 wallpapers of 8 MB, one font). 42 MB of images don't belong in git; spec 004 §10.1's `perf/` folder stays empty. A plain test checks the pack is what the spec says (sizes, `consent` with 5 commands, 25 files in the plans).
-- **Measured** (release, median of 20, input tree to report including SHA-256 of every file): developer PC (AMD Ryzen 9 8940HX, 16 cores / 32 threads, 31 GB) **27.7 ms**; CI `ubuntu-latest` **34.3 ms**. No machine matching ADR 0006's reference (4 cores / 8 threads, 2020+) is at hand; the CI runner (4 vCPU) is the closest stand-in. Both well under 200 ms.
+- **Measured** (release, median of 20, input tree to report including SHA-256 of every file): developer PC (AMD Ryzen 9 8940HX, 16 cores / 32 threads, 31 GB) **27.7 ms**; CI `ubuntu-latest` **34.3 ms**. No machine matching ADR 0006's reference (4 cores / 8 threads, 2020+) is at hand; the CI runner (4 vCPU) is the closest stand-in by core count, but it runs Linux, not Windows 11, so a Windows-only slowdown would not show; a Windows reference-class run is still missing. A plain test pins the pack's sizes with the spec's literal numbers (2 MB of assets, 40 MB of images, 40 clock instances, 5 `exec`; PR 29 review). Both well under 200 ms.
 - **CI:** the Linux job runs the ignored timing test in a release build on every PR and fails above 200 ms; the number is in the log.
 
 ## 2026-12-31: M2 step 9a, install plan data (spec 004 §9)
