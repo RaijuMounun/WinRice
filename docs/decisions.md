@@ -23,6 +23,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-31: Second fuzz run (run 53021081915)
+- **Result:** `manifest` (18.3 M runs), `yaml_front_door` (1.08 M), `callback_parser` (5.9 M) and `validate_pack` (98 k) ran 30 minutes each with no finding. `css` found a real writer bug, `cause=round_trip`, the first one the new cause caught.
+- **The bug:** in `:root { … } \u{FEFF}`, the `:root` block is dropped (as YASB drops it), so the text starts with U+FEFF. The canonical writer copied it as is. WinRice's front door then read the output back and dropped the leading U+FEFF as a byte order mark, so the model differed, and the component was rejected. Nothing broken shipped, but a valid stylesheet was refused.
+- **Fix:** CSS output that would start with U+FEFF gets a line break first, so the character stays as written. The PR 33 review chose this over the escape `\feff `, which Qt may not read the same way, since its scanner leaves the space that ends an escape. Unit test `a_leading_feff_is_kept_after_a_line_break`. The input is `packs/regressions/fuzz-css-e5f5b24a`; both were red first.
+- **Next:** the full workflow runs a third time, since `canon.rs` changed.
+
 ## 2026-12-31: First fuzz run (run 53014234580)
 - **Result:** `manifest`, `yaml_front_door` and `callback_parser` ran 30 minutes with no finding. `css` stopped after 22 minutes and `validate_pack` after 4, both on an L5-011 `problem=output` finding, which the targets treated as a crash.
 - **Neither was a validator bug:**

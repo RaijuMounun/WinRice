@@ -222,3 +222,30 @@ fn an_escape_at_the_end_of_input_keeps_its_value() {
         assert_eq!(css_tokens(src), css_tokens(&got), "{src:?}");
     }
 }
+
+/// Fuzz run 53021081915: a stylesheet whose text starts with U+FEFF once
+/// its `:root` block is dropped. A reader takes a leading U+FEFF as a byte
+/// order mark, so the output starts with a line break and keeps it as written;
+/// writing the output again gives the same bytes.
+#[test]
+fn a_leading_feff_is_kept_after_a_line_break() {
+    for (src, want) in [
+        ("\u{FEFF}\n", "\n\u{FEFF}\n"),
+        ("\u{FEFF}a {}", "\n\u{FEFF}a {}\n"),
+        ("a \u{FEFF}", "a \u{FEFF}\n"),
+    ] {
+        let got = css(src, false, Urls::Relative).expect("writes");
+        assert_eq!(got, want, "{src:?}");
+        assert_eq!(css_tokens(src), css_tokens(&got), "{src:?}");
+        assert_eq!(
+            css(&got, false, Urls::Relative).as_deref(),
+            Some(want),
+            "{src:?}"
+        );
+    }
+    // With the import first, U+FEFF is no longer at the start.
+    assert_eq!(
+        css("\u{FEFF}\n", true, Urls::Relative).as_deref(),
+        Some("@import \"yasb_colors.css\";\n\u{FEFF}\n")
+    );
+}

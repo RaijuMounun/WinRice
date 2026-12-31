@@ -210,6 +210,13 @@ pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
+    // A reader takes a leading U+FEFF as a byte order mark and drops it
+    // (WinRice's own front door does); a line break first keeps it a
+    // character, as written, where an escape like `\\feff ` might not read
+    // the same in Qt (fuzz run 53021081915, PR 33 review).
+    if out.starts_with('\u{FEFF}') {
+        out.insert(0, '\n');
+    }
     Some(out)
 }
 
