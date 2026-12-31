@@ -5,6 +5,9 @@
 exclude_globs = [
   "crates/winrice-core/src/sys/fake.rs",
   "crates/winrice-core/src/sys/win32.rs",
+  # The fuzz harness (spec 004 §12): test code like fake.rs. Its checks are
+  # the assertions libFuzzer runs; the fuzz run and the seed test exercise it.
+  "crates/winrice-core/src/pack/fuzz.rs",
   # The last two matter only for workspace-wide runs (CI uses -p winrice-core).
   "vendor/**",
   "src-tauri/**",
@@ -31,4 +34,7 @@ exclude_re = [
   "match guard crashed\\(&e\\) with false in keep_as_is",
   "match guard crashed\\(&e\\) with false in retry_ledger_temps",
   "match guard crashed\\(&e\\) with false in roll_back",
+  # The callback_parser fuzz target's body (pack/policy.rs): test code, like
+  # the excluded pack/fuzz.rs that calls it.
+  "fuzz_callback",
 ]

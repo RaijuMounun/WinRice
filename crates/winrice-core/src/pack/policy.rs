@@ -493,6 +493,27 @@ fn tokens(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `callback_parser` fuzz target (`pack::fuzz`): the tokenizer, the
+/// classification for widget types with argument rules, and the risk
+/// patterns, on any string.
+pub(super) fn fuzz_callback(s: &str) {
+    let t = tokens(s);
+    if !s.contains(' ') {
+        assert_eq!(t, [s], "a string without a space is one token");
+    }
+    assert_eq!(verb(s), t.first().cloned().unwrap_or_default());
+    for ty in [
+        "yasb.clock.ClockWidget",
+        "yasb.windows_desktops.WorkspaceWidget",
+        "yasb.weather.WeatherWidget",
+        "yasb.wallpapers.WallpapersWidget",
+    ] {
+        let _ = classify(ty, s);
+    }
+    let _ = risk(s);
+    let _ = display(s);
+}
+
 /// The verb of a callback string (its first token).
 fn verb(s: &str) -> String {
     tokens(s).into_iter().next().unwrap_or_default()

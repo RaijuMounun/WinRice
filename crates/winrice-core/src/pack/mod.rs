@@ -10,6 +10,8 @@ mod cost;
 mod css;
 mod deprecation;
 mod files;
+#[doc(hidden)]
+pub mod fuzz;
 mod json;
 mod manifest;
 mod paths;

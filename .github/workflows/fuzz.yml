@@ -1,0 +1,65 @@
+# Fuzzing the validator (spec 004 §12, ADR 0009 level 6): each cargo-fuzz
+# target runs on Linux for `minutes` (spec: at least 30) with a 2 s timeout
+# and a 1 GiB memory limit. Started by hand (Actions > Fuzz > Run workflow),
+# at least once per milestone that changes `pack`. A crash, timeout or
+# out-of-memory fails the job and uploads the input; it then goes to
+# `crates/winrice-core/tests/fixtures/packs/regressions/fuzz-<target>-<hash>`
+# with a fix, where the fixture test replays it on every run.
+name: Fuzz
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes per target
+        default: "30"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [manifest, yaml_front_door, callback_parser, css, validate_pack]
+    env:
+      WINRICE_GALLERY: ${{ github.workspace }}/yasb-themes
+      WINRICE_FUZZ_SEEDS: ${{ runner.temp }}/seeds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amnweb/yasb-themes
+          ref: 408a6681e31445546acd497ce91a40f15dd743ad
+          path: yasb-themes
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      # The seed corpus: every fixture, generated pack and gallery file, and
+      # the earlier regressions, split by target, plus the widget types.
+      - run: cargo test -p winrice-core --locked --test fixtures seeds_for_the_fuzz_targets
+      - name: Fuzz ${{ matrix.target }}
+        working-directory: crates/winrice-core
+        env:
+          MINUTES: ${{ inputs.minutes }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          dict=""
+          case "$TARGET" in
+            yaml_front_door|validate_pack) dict="-dict=$WINRICE_FUZZ_SEEDS/widget-types.dict" ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/corpus"
+          cp -r "$WINRICE_FUZZ_SEEDS/$TARGET" "$RUNNER_TEMP/corpus/$TARGET"
+          cargo +nightly fuzz run "$TARGET" "$RUNNER_TEMP/corpus/$TARGET" -- \
+            -max_total_time=$((MINUTES * 60)) -timeout=2 -rss_limit_mb=1024 $dict
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: crates/winrice-core/fuzz/artifacts/

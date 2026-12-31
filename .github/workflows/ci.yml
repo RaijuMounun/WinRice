@@ -74,6 +74,9 @@ jobs:
       # The 200 ms budget for the typical pack (spec 004 §12), release build,
       # median of 20 runs; the number is in the log.
       - run: cargo test -p winrice-core --locked --release --test perf -- --ignored --nocapture
+      # The fuzz targets keep building (they run in fuzz.yml, by hand); their
+      # seed corpus and regressions are replayed by the fixture tests above.
+      - run: cargo check --locked --manifest-path crates/winrice-core/fuzz/Cargo.toml
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").
   # A surviving mutant (exit 2) or a timeout (exit 3) fails the job: add a

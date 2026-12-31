@@ -802,3 +802,124 @@ fn ci_fetches_the_recorded_gallery_commit() {
     let themes = want["themes"].as_object().map_or(0, serde_json::Map::len);
     assert!(themes >= 70, "the record holds {themes} themes");
 }
+
+/// The fuzz targets' seed corpus (spec 004 §12: all fixtures and the 73
+/// gallery files): every file of the catalogue goes to the targets that
+/// read its kind, and none may panic, so the corpus is checked on every
+/// run. With `WINRICE_FUZZ_SEEDS` (an absolute path), the inputs are also
+/// written there as `<target>/<pack>__<file>`, for `cargo fuzz run`.
+#[test]
+fn seeds_for_the_fuzz_targets() {
+    let out = std::env::var_os("WINRICE_FUZZ_SEEDS").map(PathBuf::from);
+    if let Some(o) = &out {
+        assert!(o.is_absolute(), "WINRICE_FUZZ_SEEDS must be absolute");
+    }
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut seed = |target: &'static str, name: &str, bytes: &[u8]| {
+        match target {
+            "manifest" => pack::fuzz::manifest(bytes),
+            "yaml_front_door" => pack::fuzz::yaml_front_door(bytes),
+            "callback_parser" => pack::fuzz::callback_parser(bytes),
+            "css" => pack::fuzz::css(bytes),
+            _ => pack::fuzz::validate_pack(bytes),
+        }
+        *counts.entry(target).or_default() += 1;
+        if let Some(o) = &out {
+            let dir = o.join(target);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+    };
+    for (pack_name, tree) in catalogue() {
+        let mut manifest: &[u8] = &[];
+        let mut config: &[u8] = &[];
+        let mut styles: &[u8] = &[];
+        for e in tree.entries.iter().filter(|e| e.kind == EntryKind::File) {
+            let name = format!("{pack_name}__{}", e.path.replace('/', "__"));
+            if e.path == "winrice.json" {
+                seed("manifest", &name, &e.bytes);
+                manifest = &e.bytes;
+            } else if e.path.ends_with(".yaml") {
+                seed("yaml_front_door", &name, &e.bytes);
+                config = &e.bytes;
+                // Callback strings: one line each, the value after the key.
+                for (i, line) in String::from_utf8_lossy(&e.bytes).lines().enumerate() {
+                    if let Some((_, v)) = line.split_once("on_")
+                        && let Some((_, v)) = v.split_once(':')
+                    {
+                        let v = v.trim().trim_matches(['"', '\'']);
+                        seed("callback_parser", &format!("{name}__{i}"), v.as_bytes());
+                    }
+                }
+            } else if e.path.ends_with(".css") {
+                seed("css", &name, &e.bytes);
+                styles = &e.bytes;
+            }
+        }
+        let joined = [manifest, config, styles].join(&0u8);
+        seed("validate_pack", &pack_name, &joined);
+    }
+    // Inputs fuzzing found earlier (spec 004 §10.1), each replayed by its
+    // target: `regressions/fuzz-<target>-<short hash>`.
+    let regressions = fixtures_root().join("regressions");
+    if regressions.is_dir() {
+        for e in std::fs::read_dir(&regressions).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            let target = [
+                "manifest",
+                "yaml_front_door",
+                "callback_parser",
+                "css",
+                "validate_pack",
+            ]
+            .into_iter()
+            .find(|t| name.starts_with(&format!("fuzz-{t}-")))
+            .unwrap_or_else(|| panic!("{name}: not fuzz-<target>-<hash>"));
+            seed(target, &name, &std::fs::read(&p).unwrap());
+        }
+    }
+    // The widget type strings as a libFuzzer dictionary (spec 004 §5.5),
+    // so random input reaches the option checks.
+    if let Some(o) = &out {
+        let types = widget_types();
+        assert!(types.len() >= 55, "{} widget types", types.len());
+        let dict: String = types.iter().map(|t| format!("\"{t}\"\n")).collect();
+        std::fs::write(o.join("widget-types.dict"), dict).unwrap();
+    }
+    // Without the gallery the fixtures hold 18 callback strings.
+    for (target, floor) in [
+        ("manifest", 100),
+        ("yaml_front_door", 100),
+        ("callback_parser", 15),
+        ("css", 100),
+        ("validate_pack", 100),
+    ] {
+        let n = counts.get(target).copied().unwrap_or(0);
+        assert!(n >= floor, "{target}: {counts:?}");
+    }
+}
+
+/// Every `<module>.<file>.<Class>` string in the pinned schema: the widget
+/// types.
+fn widget_types() -> BTreeSet<String> {
+    let schema = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("data/yasb-2.0.9/schema.json"),
+    )
+    .unwrap();
+    schema
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| {
+            let parts: Vec<&str> = s.split('.').collect();
+            parts.len() == 3
+                && parts[..2].iter().all(|p| {
+                    !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                })
+                && parts[2].starts_with(|c: char| c.is_ascii_uppercase())
+                && parts[2].bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+        .map(String::from)
+        .collect()
+}
