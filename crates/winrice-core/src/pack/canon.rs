@@ -210,6 +210,13 @@ pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
+    // A reader takes a leading U+FEFF as a byte order mark and drops it
+    // (WinRice's own front door does). There it can only start an ident,
+    // so the escape (with the space that ends it) keeps the token; fuzz run
+    // 53021081915.
+    if let Some(rest) = out.strip_prefix('\u{FEFF}') {
+        out = format!("\\feff {rest}");
+    }
     Some(out)
 }
 
