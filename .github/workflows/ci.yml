@@ -71,6 +71,9 @@ jobs:
         env:
           WINRICE_CSS_OUT: ${{ runner.temp }}/css
       - run: python3 -I crates/winrice-core/tests/differential/css_harness.py "${{ runner.temp }}/css"
+      # The 200 ms budget for the typical pack (spec 004 §12), release build,
+      # median of 20 runs; the number is in the log.
+      - run: cargo test -p winrice-core --locked --release --test perf -- --ignored --nocapture
 
   # Mutation testing of the changed code (docs/decisions.md, "Quality plan").
   # A surviving mutant (exit 2) or a timeout (exit 3) fails the job: add a
