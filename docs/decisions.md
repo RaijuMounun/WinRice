@@ -23,6 +23,13 @@ Project decisions, newest first. This is the full log: read the entries for the 
 9. **Registry symbolic links (from review finding 14, 2026-12-08; due with spec 005).** Registry keys are opened without `REG_OPTION_OPEN_LINK`, so a `REG_LINK` key under a managed key would redirect writes to another HKCU key. Harmless in M1 (only `HKCU\Software\WinRice-Test`), but before packs or the tool adapter can name registry keys, refuse links at every key level, as file reparse points are refused.
 6. Uncommitted Gemini changes and the whole scaffold are removed in M0; nothing is reused, `write_atomically` included (2026-12-04).
 
+## 2026-12-31: M2 step 9a, install plan data (spec 004 §9)
+- **Found at the start of step 9:** spec 004 §9 (the plan data each component hands spec 005) was in the approved spec but in no M2 step, so the report had none, and the step 9 budget ("including SHA-256 of every file") measured work that didn't exist yet. Done first, as 9a, before the performance check (9b) and fuzzing (9c).
+- **Shape (my call, reversible):** `ComponentReport.plan` (`None` when rejected) holds `tool` (name, manifest requirement, pinned version), `fonts`, `outputs` (SHA-256 of `config_with`, `config_without`, `styles`, as templates before spec 005 fills placeholders), `files`, `references`, `wallpaper_by_yasb` (L4-031), `system_reach` (L4-030 widget names) and `system_colors`.
+- **`files`:** a YASB component's `assets/**` (both installs) and `scripts/*` (`with_commands_only`), a wallpaper component's top-level images; `config.yaml` and `styles.css` are not listed, since the canonical outputs replace them. Path relative to the component folder, size, lowercase hex SHA-256, sorted by path.
+- **Flags from findings:** L4-030 and L4-031 are read from the component's findings before the report cuts them at 1,000, so the cut can't drop a flag.
+- **CLI:** the text output adds `Install plan: <n> slots, font(s) …, YASB <pin>` and `<n> images, <size>` for a wallpaper component (spec 004 §11 example); `--json` carries the whole plan.
+
 ## 2026-12-31: M2 step 8c, the gallery regression set
 
 Reversible details within spec 004 §5.7.1 guard 2. The user chose to fetch the gallery at a pinned commit.
