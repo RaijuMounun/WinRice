@@ -211,11 +211,11 @@ pub(super) fn css(model: &str, import: bool, urls: Urls) -> Option<String> {
         out.push('\n');
     }
     // A reader takes a leading U+FEFF as a byte order mark and drops it
-    // (WinRice's own front door does). There it can only start an ident,
-    // so the escape (with the space that ends it) keeps the token; fuzz run
-    // 53021081915.
-    if let Some(rest) = out.strip_prefix('\u{FEFF}') {
-        out = format!("\\feff {rest}");
+    // (WinRice's own front door does); a line break first keeps it a
+    // character, as written, where an escape like `\\feff ` might not read
+    // the same in Qt (fuzz run 53021081915, PR 33 review).
+    if out.starts_with('\u{FEFF}') {
+        out.insert(0, '\n');
     }
     Some(out)
 }

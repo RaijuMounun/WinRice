@@ -26,7 +26,7 @@ Project decisions, newest first. This is the full log: read the entries for the 
 ## 2026-12-31: Second fuzz run (run 53021081915)
 - **Result:** `manifest` (18.3 M runs), `yaml_front_door` (1.08 M), `callback_parser` (5.9 M) and `validate_pack` (98 k) ran 30 minutes each with no finding. `css` found a real writer bug, `cause=round_trip`, the first one the new cause caught.
 - **The bug:** in `:root { … } \u{FEFF}`, the `:root` block is dropped (as YASB drops it), so the text starts with U+FEFF. The canonical writer copied it as is. WinRice's front door then read the output back and dropped the leading U+FEFF as a byte order mark, so the model differed, and the component was rejected. Nothing broken shipped, but a valid stylesheet was refused.
-- **Fix:** a leading U+FEFF in the CSS output is written as the escape `\feff ` (with the space that ends it), which keeps the ident's value. Unit test `a_leading_feff_is_written_as_an_escape`. The input is `packs/regressions/fuzz-css-e5f5b24a`; both were red first.
+- **Fix:** CSS output that would start with U+FEFF gets a line break first, so the character stays as written. The PR 33 review chose this over the escape `\feff `, which Qt may not read the same way, since its scanner leaves the space that ends an escape. Unit test `a_leading_feff_is_kept_after_a_line_break`. The input is `packs/regressions/fuzz-css-e5f5b24a`; both were red first.
 - **Next:** the full workflow runs a third time, since `canon.rs` changed.
 
 ## 2026-12-31: First fuzz run (run 53014234580)
