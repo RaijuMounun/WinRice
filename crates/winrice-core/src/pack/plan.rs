@@ -28,7 +28,10 @@ pub struct Plan {
     /// `wallpapers` with `change_automatically: true` (L4-031): the
     /// wallpaper slot is "Changed by YASB".
     pub wallpaper_by_yasb: bool,
-    /// Widget instances with system reach (L4-030), sorted.
+    /// Widget instances with system reach (L4-030), sorted. From the
+    /// findings' key paths, so a name over 256 bytes is cut with `…` as
+    /// there; read from the with-commands tree, so a widget the
+    /// without-commands install removes is still listed.
     pub system_reach: Vec<String>,
     /// `system_colors: true`: the residue row for `yasb_colors.css` applies
     /// (spec 001 §8).

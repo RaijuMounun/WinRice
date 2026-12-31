@@ -130,14 +130,20 @@ fn print_text(dir: &Path, r: &Report) {
 fn images(c: &pack::ComponentReport) -> Option<String> {
     let p = c.plan.as_ref().filter(|_| c.slot == "wallpaper")?;
     let bytes: u64 = p.files.iter().map(|f| f.size).sum();
-    Some(format!("{} images, {}", p.files.len(), size(bytes)))
+    let n = p.files.len();
+    Some(format!(
+        "{n} image{}, {}",
+        if n == 1 { "" } else { "s" },
+        size(bytes)
+    ))
 }
 
 fn size(bytes: u64) -> String {
     // Decimal units, one place; display only.
     #[allow(clippy::cast_precision_loss)]
     let b = bytes as f64;
-    if bytes < 1_000_000 {
+    // Below 999,950 bytes the KB figure rounds to at most 999.9.
+    if bytes < 999_950 {
         format!("{:.1} KB", b / 1e3)
     } else {
         format!("{:.1} MB", b / 1e6)
@@ -309,4 +315,17 @@ fn read_capped(p: &Path) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::fs::File::open(p)?.take(cap).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::size;
+
+    #[test]
+    fn sizes_switch_to_mb_where_kb_would_show_1000() {
+        assert_eq!(size(0), "0.0 KB");
+        assert_eq!(size(999_949), "999.9 KB");
+        assert_eq!(size(999_950), "1.0 MB");
+        assert_eq!(size(41_200_000), "41.2 MB");
+    }
 }

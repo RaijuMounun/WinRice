@@ -65,7 +65,7 @@ fn the_text_output_shows_the_install_plan() {
     #[allow(clippy::cast_precision_loss)]
     let kb = format!("{:.1} KB", size as f64 / 1e3);
     assert!(
-        shown.contains(&format!("  walls (wallpaper) ok: 1 images, {kb}\n")),
+        shown.contains(&format!("  walls (wallpaper) ok: 1 image, {kb}\n")),
         "{shown}"
     );
     assert!(shown.contains("  bar (yasb) ok\n"), "{shown}");

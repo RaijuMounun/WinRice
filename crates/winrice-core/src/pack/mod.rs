@@ -31,6 +31,7 @@ pub use report::{
     Command, ComponentReport, Effect, Finding, Kind, Losing, PackVerdict, Report, Risk, Severity,
     Verdict,
 };
+use std::collections::BTreeSet;
 pub use tree::{Entry, EntryKind, PackTree};
 
 /// What ships with WinRice and changes only with a WinRice release
@@ -93,15 +94,12 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     let mut out = report::Builder::default();
     let manifest = manifest::check(tree, ctx, &mut out);
     if let Some(m) = &manifest {
-        for c in &m.components {
-            out.plans
-                .insert(c.id.clone(), plan::base(tree, c, &ctx.yasb_pin));
-        }
         files::check(tree, m, &mut out);
         let configs = yaml::check(tree, m, &mut out);
         let checked = schema_layer(configs, &mut out);
+        let mut refs = Vec::new();
+        let mut colors = BTreeSet::new();
         if let Ok(schema) = schema::pinned() {
-            let mut refs = Vec::new();
             for (id, root, clean) in checked {
                 let Some(me) = m.components.iter().find(|c| c.id == id) else {
                     continue;
@@ -112,8 +110,8 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                     me,
                 };
                 style_layer(&pack, &root, &mut out);
-                if let Some(p) = out.plans.get_mut(&id) {
-                    p.system_colors = system_colors(&root);
+                if system_colors(&root) {
+                    colors.insert(id.clone());
                 }
                 if clean {
                     // L6 on the config (spec 004 §5.8); L6-004 ran with L5.
@@ -126,17 +124,40 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                 }
             }
             rejected_refs(&refs, &mut out);
-            for (from, r) in &refs {
-                if let Some(p) = out.plans.get_mut(from)
-                    && !p.references.contains(&r.id)
-                {
-                    p.references.push(r.id.clone());
-                    p.references.sort();
-                }
-            }
         }
+        plans(tree, m, ctx, &refs, &colors, &mut out);
     }
     out.finish(manifest.as_ref())
+}
+
+/// Plan data (spec 004 §9) for the components no layer rejected, after
+/// all of them ran: hashing a rejected component's files is wasted, and a
+/// manifest can name hundreds that share one folder (MF-009).
+fn plans(
+    tree: &PackTree,
+    m: &Manifest,
+    ctx: &Context,
+    refs: &[(String, paths::Ref)],
+    colors: &BTreeSet<String>,
+    out: &mut report::Builder,
+) {
+    if out.has_error(None) {
+        return;
+    }
+    for c in &m.components {
+        if out.has_error(Some(&c.id)) {
+            continue;
+        }
+        let mut p = plan::base(tree, c, &ctx.yasb_pin);
+        p.system_colors = colors.contains(&c.id);
+        let used: BTreeSet<&str> = refs
+            .iter()
+            .filter(|(from, _)| *from == c.id)
+            .map(|(_, r)| r.id.as_str())
+            .collect();
+        p.references = used.into_iter().map(String::from).collect();
+        out.plans.insert(c.id.clone(), p);
+    }
 }
 
 /// L5 on the component's `styles.css` (spec 004 §5.7). It reads only
@@ -969,6 +990,99 @@ widgets:
         let files: Vec<&str> = walls.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(files, ["a.png", "b.png"]);
         assert!(walls.references.is_empty() && !walls.system_colors && walls.outputs.is_none());
+        assert!(!walls.wallpaper_by_yasb && walls.system_reach.is_empty());
+    }
+
+    /// PR 28 review finding 1: files are hashed only for components that
+    /// passed, so many components sharing one folder (MF-009) can't make
+    /// the validator hash the same assets hundreds of times.
+    #[test]
+    fn rejected_components_are_not_hashed() {
+        let mut comps = Vec::new();
+        for i in 0..100 {
+            comps.push(format!(
+                r#"{{"id":"c{i}","slot":"yasb","name":{{"en":"B"}},"path":"components/bar"}}"#
+            ));
+        }
+        let manifest = format!(
+            r#"{{"schema_version":1,"version":"1.0.0","name":{{"en":"T"}},"license":"MIT","components":[{}]}}"#,
+            comps.join(",")
+        );
+        let mut tree = plan_pack(b"\x89PNG\r\n\x1a\n");
+        for e in &mut tree.entries {
+            if e.path == "winrice.json" {
+                e.bytes = manifest.clone().into_bytes();
+            }
+        }
+        let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+        big.resize(4 * 1024 * 1024, 0);
+        for i in 0..3 {
+            tree.entries.push(Entry {
+                path: format!("components/bar/assets/big{i}.png"),
+                kind: EntryKind::File,
+                bytes: big.clone(),
+            });
+        }
+        tree.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let start = std::time::Instant::now();
+        let r = validate(&tree, &Context::current());
+        let took = start.elapsed();
+        assert!(
+            r.components
+                .iter()
+                .filter(|c| c.verdict == Verdict::Rejected)
+                .count()
+                >= 99,
+            "{:?}",
+            r.findings.iter().map(|f| f.rule).collect::<Vec<_>>()
+        );
+        // 99 extra hashes of 12 MiB take well over this in a debug build.
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+    }
+
+    /// PR 28 review: a component that needs consent has its plan too.
+    #[test]
+    fn a_consent_component_gets_its_plan() {
+        let mut tree = plan_pack(b"\x89PNG\r\n\x1a\n");
+        for e in &mut tree.entries {
+            if e.path == "components/bar/config.yaml" {
+                let text = String::from_utf8(e.bytes.clone()).expect("utf-8");
+                let text = text.replace(r#"["w", "tray"]"#, r#"["w", "tray", "clock"]"#)
+                    + "  clock:\n    type: \"yasb.clock.ClockWidget\"\n    options:\n      callbacks:\n        on_right: \"exec cmd /c echo hi\"\n";
+                e.bytes = text.into_bytes();
+            }
+        }
+        let r = validate(&tree, &Context::current());
+        let bar = &r.components[0];
+        assert_eq!(bar.verdict, Verdict::Consent, "{:?}", r.findings);
+        assert!(bar.plan.is_some());
+    }
+
+    /// PR 28 review: the flags are read before the report cuts findings.
+    #[test]
+    fn flags_survive_the_findings_cut() {
+        let m = manifest();
+        let mut out = report::Builder::default();
+        for i in 0..report::MAX_FINDINGS + 5 {
+            out.push(
+                Finding::new("L4-001", Severity::Warning)
+                    .component("bar")
+                    .file("config.yaml")
+                    .at(1, u32::try_from(i).expect("fits")),
+            );
+        }
+        out.push(
+            Finding::new("L4-030", Severity::Info)
+                .component("bar")
+                .file("config.yaml")
+                .at(9_999, 1)
+                .path("widgets.tray"),
+        );
+        out.plans.insert("bar".into(), plan::Plan::default());
+        let r = out.finish(Some(&m));
+        assert!(r.findings.iter().all(|f| f.rule != "L4-030"));
+        let p = r.components[0].plan.clone().expect("plan");
+        assert_eq!(p.system_reach, ["tray"]);
     }
 
     /// A rejected component has no plan, and neither has one that uses it.
