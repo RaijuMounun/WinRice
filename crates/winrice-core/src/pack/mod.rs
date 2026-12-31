@@ -13,6 +13,7 @@ mod files;
 mod json;
 mod manifest;
 mod paths;
+mod plan;
 mod policy;
 mod refs;
 mod render;
@@ -24,6 +25,7 @@ mod yaml;
 
 pub use files::MAX_FILE_BYTES;
 pub use manifest::{Component, Manifest, Tool};
+pub use plan::{OutputHashes, Plan, PlanFile, PlanTool};
 pub use render::{RenderError, render, stand_in};
 pub use report::{
     Command, ComponentReport, Effect, Finding, Kind, Losing, PackVerdict, Report, Risk, Severity,
@@ -91,6 +93,10 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
     let mut out = report::Builder::default();
     let manifest = manifest::check(tree, ctx, &mut out);
     if let Some(m) = &manifest {
+        for c in &m.components {
+            out.plans
+                .insert(c.id.clone(), plan::base(tree, c, &ctx.yasb_pin));
+        }
         files::check(tree, m, &mut out);
         let configs = yaml::check(tree, m, &mut out);
         let checked = schema_layer(configs, &mut out);
@@ -106,6 +112,9 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                     me,
                 };
                 style_layer(&pack, &root, &mut out);
+                if let Some(p) = out.plans.get_mut(&id) {
+                    p.system_colors = system_colors(&root);
+                }
                 if clean {
                     // L6 on the config (spec 004 §5.8); L6-004 ran with L5.
                     for h in cost::check(&root) {
@@ -117,6 +126,14 @@ pub fn validate(tree: &PackTree, ctx: &Context) -> Report {
                 }
             }
             rejected_refs(&refs, &mut out);
+            for (from, r) in &refs {
+                if let Some(p) = out.plans.get_mut(from)
+                    && !p.references.contains(&r.id)
+                {
+                    p.references.push(r.id.clone());
+                    p.references.sort();
+                }
+            }
         }
     }
     out.finish(manifest.as_ref())
@@ -132,13 +149,7 @@ fn style_layer(pack: &paths::Pack<'_>, root: &yaml::Node, out: &mut report::Buil
     if e.bytes.len() > files::MAX_STYLES {
         return; // L1-007
     }
-    let colors = match &root.value {
-        yaml::Value::Map(m) => {
-            policy::get(m, "system_colors").is_some_and(|n| n.value == yaml::Value::Bool(true))
-        }
-        _ => false,
-    };
-    let checked = css::check(&e.bytes, colors, pack);
+    let checked = css::check(&e.bytes, system_colors(root), pack);
     if checked.unlisted_error {
         out.reject(&pack.me.id);
     }
@@ -157,6 +168,16 @@ fn style_layer(pack: &paths::Pack<'_>, root: &yaml::Node, out: &mut report::Buil
             f = f.arg(k, v);
         }
         out.push(f);
+    }
+}
+
+/// `system_colors: true` at the config's root.
+fn system_colors(root: &yaml::Node) -> bool {
+    match &root.value {
+        yaml::Value::Map(m) => {
+            policy::get(m, "system_colors").is_some_and(|n| n.value == yaml::Value::Bool(true))
+        }
+        _ => false,
     }
 }
 
@@ -869,6 +890,106 @@ mod tests {
                 (Risk::High, vec!["hidden-characters"])
             );
         }
+    }
+
+    /// A bar and a wallpaper component, for the plan data tests.
+    fn plan_pack(walls_image: &[u8]) -> PackTree {
+        let f = |path: &str, bytes: &[u8]| Entry {
+            path: path.to_owned(),
+            kind: EntryKind::File,
+            bytes: bytes.to_vec(),
+        };
+        let png = b"\x89PNG\r\n\x1a\n";
+        let manifest = r#"{"schema_version":1,"version":"1.0.0","name":{"en":"T"},"license":"MIT","components":[
+            {"id":"bar","slot":"yasb","name":{"en":"B"},"tool":{"name":"yasb","version":">=2.0.0, <3.0.0"},
+             "path":"components/bar","fonts":["JetBrainsMono Nerd Font"]},
+            {"id":"walls","slot":"wallpaper","name":{"en":"W"},"path":"components/walls"}]}"#;
+        let config = r#"system_colors: true
+bars:
+  main:
+    widgets:
+      left: ["w", "tray"]
+widgets:
+  tray:
+    type: "yasb.systray.SystrayWidget"
+    options:
+      label_position: "right"
+  w:
+    type: "yasb.wallpapers.WallpapersWidget"
+    options:
+      image_path: ["${COMPONENT:walls}", "${COMPONENT}/assets/walls", "${COMPONENT:walls}"]
+      change_automatically: true
+"#;
+        let mut entries = vec![
+            f("components/bar/assets/walls/one.png", png),
+            f("components/bar/config.yaml", config.as_bytes()),
+            f("components/bar/styles.css", b".yasb-bar { color: #fff; }\n"),
+            f("components/walls/b.png", walls_image),
+            f("components/walls/a.png", png),
+            f("winrice.json", manifest.as_bytes()),
+        ];
+        for d in [
+            "components",
+            "components/bar",
+            "components/bar/assets",
+            "components/bar/assets/walls",
+            "components/walls",
+        ] {
+            entries.push(Entry {
+                path: d.to_owned(),
+                kind: EntryKind::Dir,
+                bytes: Vec::new(),
+            });
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        PackTree { entries }
+    }
+
+    /// Spec 004 §9: the plan data of each component that isn't rejected.
+    #[test]
+    fn every_component_that_is_not_rejected_gets_its_plan() {
+        let r = validate(&plan_pack(b"\x89PNG\r\n\x1a\n"), &Context::current());
+        assert_eq!(r.pack, PackVerdict::Ok, "{:?}", r.findings);
+        let bar = &r.components[0];
+        assert_eq!(bar.verdict, Verdict::Ok, "{:?}", r.findings);
+        let p = bar.plan.clone().expect("bar plan");
+        assert_eq!(p.references, ["walls"]);
+        assert!(p.system_colors && p.wallpaper_by_yasb);
+        assert_eq!(p.system_reach, ["tray"]);
+        assert_eq!(p.fonts, ["JetBrainsMono Nerd Font"]);
+        assert_eq!(p.tool.expect("tool").pinned, "2.0.9");
+        let o = bar.outputs.clone().expect("outputs");
+        let h = p.outputs.expect("hashes");
+        assert_eq!(h.config_with, plan::tests::hex_of(&o.config_with));
+        assert_eq!(h.styles, o.styles.as_deref().map(plan::tests::hex_of));
+        let files: Vec<&str> = p.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["assets/walls/one.png"]);
+
+        let walls = r.components[1].plan.clone().expect("walls plan");
+        let files: Vec<&str> = walls.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["a.png", "b.png"]);
+        assert!(walls.references.is_empty() && !walls.system_colors && walls.outputs.is_none());
+    }
+
+    /// A rejected component has no plan, and neither has one that uses it.
+    #[test]
+    fn a_rejected_component_has_no_plan() {
+        let r = validate(&plan_pack(b"not a png"), &Context::current());
+        assert_eq!(r.components.len(), 2);
+        for c in &r.components {
+            assert_eq!(c.verdict, Verdict::Rejected, "{}", c.id);
+            assert!(c.plan.is_none(), "{}", c.id);
+        }
+    }
+
+    /// `system_colors` counts only when it is `true` at the root.
+    #[test]
+    fn system_colors_reads_the_root_only() {
+        let read = |s: &str| system_colors(&yaml::read(s.as_bytes()).expect("yaml"));
+        assert!(read("system_colors: true\n"));
+        assert!(!read("system_colors: false\n"));
+        assert!(!read("system_colors: \"true\"\n"));
+        assert!(!read("bars:\n  system_colors: true\n"));
     }
 
     /// Rejection travels along `${COMPONENT:<id>}` uses, once per use.

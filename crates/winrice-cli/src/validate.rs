@@ -98,7 +98,9 @@ fn print_text(dir: &Path, r: &Report) {
             Verdict::ConsentOnly => "installs only with its commands",
             Verdict::Rejected => "rejected",
         };
-        if c.commands.is_empty() {
+        if let Some(images) = images(c).filter(|_| c.commands.is_empty()) {
+            println!("  {} ({}) {verdict}: {images}", c.id, c.slot);
+        } else if c.commands.is_empty() {
             println!("  {} ({}) {verdict}", c.id, c.slot);
         } else {
             println!(
@@ -118,7 +120,65 @@ fn print_text(dir: &Path, r: &Report) {
             println!("    {}", line(f));
         }
     }
+    if let Some(l) = plan_line(r) {
+        println!("{l}");
+    }
     println!("Result: {}", if valid(r) { "valid" } else { "rejected" });
+}
+
+/// `5 images, 41.2 MB` for a wallpaper component (spec 004 §11).
+fn images(c: &pack::ComponentReport) -> Option<String> {
+    let p = c.plan.as_ref().filter(|_| c.slot == "wallpaper")?;
+    let bytes: u64 = p.files.iter().map(|f| f.size).sum();
+    Some(format!("{} images, {}", p.files.len(), size(bytes)))
+}
+
+fn size(bytes: u64) -> String {
+    // Decimal units, one place; display only.
+    #[allow(clippy::cast_precision_loss)]
+    let b = bytes as f64;
+    if bytes < 1_000_000 {
+        format!("{:.1} KB", b / 1e3)
+    } else {
+        format!("{:.1} MB", b / 1e6)
+    }
+}
+
+/// `Install plan: 2 slots, font …, YASB 2.0.9` over the components that
+/// aren't rejected (spec 004 §9, §11); `None` when there are none.
+fn plan_line(r: &Report) -> Option<String> {
+    let plans: Vec<&pack::Plan> = r
+        .components
+        .iter()
+        .filter_map(|c| c.plan.as_ref())
+        .collect();
+    if plans.is_empty() {
+        return None;
+    }
+    let mut parts = vec![format!(
+        "{} slot{}",
+        plans.len(),
+        if plans.len() == 1 { "" } else { "s" }
+    )];
+    let mut fonts: Vec<&str> = plans
+        .iter()
+        .flat_map(|p| p.fonts.iter().map(String::as_str))
+        .collect();
+    fonts.sort_unstable();
+    fonts.dedup();
+    if !fonts.is_empty() {
+        let word = if fonts.len() == 1 { "font" } else { "fonts" };
+        parts.push(format!("{word} {}", fonts.join(", ")));
+    }
+    let mut tools: Vec<String> = plans
+        .iter()
+        .filter_map(|p| p.tool.as_ref())
+        .map(|t| format!("{} {}", t.name.to_uppercase(), t.pinned))
+        .collect();
+    tools.sort();
+    tools.dedup();
+    parts.extend(tools);
+    Some(format!("Install plan: {}", parts.join(", ")))
 }
 
 /// `Without commands these lose something: …` (spec 004 §11).
