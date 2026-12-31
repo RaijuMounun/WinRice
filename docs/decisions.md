@@ -29,7 +29,12 @@ Project decisions, newest first. This is the full log: read the entries for the 
   - The `css` input had `\` before a line break. PR 21 decided the CSS self-check refuses that (test `escapes_keep_their_whitespace`).
   - The `validate_pack` input had a NUL inside its config, which moved YAML text with `${COMPONENT}` into the stylesheet slot. L5-011 `problem=output` refuses `${` outside `url()` by the spec's own wording.
   - In both cases the component is rejected and nothing broken is written. That is spec 004 §12's "on anything it accepts".
-- **Fix:** the targets no longer treat L5-011 `problem=output` as a crash. The product's CSS self-check (`css::canonical`) already reads every emitted stylesheet back and writes it again, so an output that ships still keeps guarantees 1 and 2. L3-005 as an error stays a crash (spec 004 §5.5 calls it a validator bug). Both inputs are in `packs/regressions/`. They failed before the fix and replay on every run.
+- **Fix (after PR 32's review):** L5-011 `problem=output` now has a `cause`:
+  - `unsafe_text`: `${` or `url(` that would be read again;
+  - `line_break_escape`: a `\` delimiter, refused since PR 21;
+  - `round_trip`: anything else, a CSS writer bug.
+
+  The fuzz targets crash on `round_trip` and on L3-005 as an error, and take the two designed refusals as rejections. The first version of the fix ignored every L5-011 `problem=output`, which would have hidden writer bugs such as PR 30's lone trailing `\`. Both inputs are in `packs/regressions/`; each failed before its fix and now replays on every run.
 - **Next:** the workflow runs again in full, since two targets fell short of 30 minutes.
 
 ## 2026-12-31: M2 step 9c, fuzz targets (spec 004 §12)
